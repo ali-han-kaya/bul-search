@@ -11,6 +11,10 @@ import unittest
 
 import yenile
 
+import _test_destek
+
+_test_destek.surum_kapisi()
+
 
 BUL = Path(__file__).with_name("bul")
 REFRESH = Path(__file__).with_name("yenile.py")

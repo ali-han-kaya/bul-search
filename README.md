@@ -23,7 +23,8 @@ Written in pure Python 3 + zsh. No third-party packages. Everything lives in
 | `yenile.py` | Refreshes the path index and its cache (full build, atomic swap). |
 | `icerik.py` | Content index: extracts text from PDF/DOCX/HTML/RTF/plain text into SQLite and searches it. |
 | `saglik` | Read-only health report: index sizes, scheduled jobs, disk, logs. |
-| `test_*.py` | 125 tests, standard library `unittest` only. |
+| `test_*.py` | 134 tests, standard library `unittest` only. |
+| `_test_destek.py` | Shared test precondition: below Python 3.10 the suite stops with one version line instead of tracebacks. Named with a leading underscore so `pytest` does not collect it as a test module. |
 
 ### Commands
 
@@ -148,15 +149,32 @@ for t in test_bul_cache.py test_icerik.py test_yenile.py test_saglik.py; do
 done
 ```
 
-125 tests, no network, no third-party packages. Tests that need this machine's
+134 tests, no network, no third-party packages. Tests that need this machine's
 personal setup (launchd jobs, the author's `~/.config/opencode` command files)
 skip themselves when those are absent.
 
-Measured: Python 3.11.15 and 3.14.6 both give `Ran=53/55/8/9`, every file exits
-`0`; `test_saglik.py` reports `OK (skipped=1)`. That measurement assumes
-`python3` on `PATH` is the same 3.11+ interpreter, because the tests spawn
-`python3` rather than reusing the interpreter that runs them. With macOS's stock
-3.9.6 first on `PATH`, `test_bul_cache.py` fails even when the runner is 3.14.
+Measured with Python 3.14.6: `Ran=56/62/8/9`, every file exits `0`;
+`test_saglik.py` reports `OK (skipped=1)`. `pytest -q` gives
+`134 passed, 1 skipped`. That measurement assumes `python3` on `PATH` is the
+same 3.11+ interpreter, because the tests spawn `python3` rather than reusing
+the interpreter that runs them. (An earlier revision of this file claimed the
+same numbers for 3.11.15; those were measured before the nine tests added in
+`9cca335`, and have not been re-measured since.)
+
+**With macOS's stock 3.9.6, the tests refuse to run and say so.** The suite
+needs 3.10 (`Path.stat(follow_symlinks=...)`); each test module calls
+`_test_destek.surum_kapisi()` after its imports, and below 3.10 that prints one
+line naming the required version and exits `0` — not 40 tracebacks:
+
+```
+$ python3 test_icerik.py
+Bu testler Python 3.10 ya da uzeri ister; bu yorumlayici 3.9. ...
+```
+
+The same guard makes `pytest` report `4 skipped` and
+`python3 -m unittest discover` report `OK (skipped=4)`. `python3 -m unittest
+test_icerik` (one module, no discovery) still prints a `SkipTest` traceback —
+unittest catches that only during discovery. Use the loop above or `discover`.
 
 ---
 

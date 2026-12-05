@@ -11,6 +11,10 @@ from unittest import mock
 
 import bul_cache
 
+import _test_destek
+
+_test_destek.surum_kapisi()
+
 
 BUL = Path(__file__).with_name("bul")
 BUL_PATHS = Path(__file__).with_name("bul_paths.zsh")

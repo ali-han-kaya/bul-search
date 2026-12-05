@@ -6,6 +6,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import _test_destek
+
+_test_destek.surum_kapisi()
+
 
 SAGLIK = Path(__file__).with_name("saglik")
 HOME = Path.home()

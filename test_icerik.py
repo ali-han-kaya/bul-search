@@ -13,6 +13,10 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).with_name("icerik.py").parent))
 import icerik
 
+import _test_destek
+
+_test_destek.surum_kapisi()
+
 
 class NormalizeTests(unittest.TestCase):
     def test_turkish_diacritics_and_case(self):

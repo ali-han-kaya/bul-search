@@ -87,7 +87,9 @@ Requirements:
   use to start a script: `bul` shells out to `python3` for every cache lookup
   and for the content search, and the tests spawn it too. Check it with
   `python3 --version`; if your shell has 3.9 (macOS's stock one) and the good
-  interpreter lives elsewhere, put it first on `PATH`.
+  interpreter lives elsewhere, put it first on `PATH`, or set
+  `EXOCORTEX_PYTHON` to it — `bul` calls that interpreter, and `icerik.py`
+  re-executes itself into it.
   Below 3.10, `python3 icerik.py build` and `update` stop with an explicit
   version message and exit `2` instead of a traceback —
   `Path.stat(follow_symlinks=...)` needs 3.10. (Below 3.13, `Path.is_file()`
@@ -112,6 +114,7 @@ Every path is overridable. Nothing is hardcoded to a particular user.
 | `EXOCORTEX_ICLOUD` | `$HOME/Library/Mobile Documents/com~apple~CloudDocs` | iCloud root |
 | `EXOCORTEX_APPS` | `/Applications` | root that `APPS` source paths expand into |
 | `EXOCORTEX_FALLBACK_DIRS` | `~/Desktop:~/Documents` | colon-separated dirs for the grep fallback |
+| `EXOCORTEX_PYTHON` | `python3` | interpreter `bul` calls for `bul_cache.py` and `icerik.py` |
 
 Example: index only a scratch tree, with no iCloud and no `/Applications`:
 

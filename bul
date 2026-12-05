@@ -13,6 +13,7 @@ set -e
 #   EXOCORTEX_CACHE         (varsayılan: $HOME/Library/Caches/Exocortex)
 #   EXOCORTEX_ICLOUD        (varsayılan: $HOME/Library/Mobile Documents/com~apple~CloudDocs)
 #   EXOCORTEX_FALLBACK_DIRS (iki nokta ile ayrılmış; varsayılan: ~/Desktop:~/Documents)
+#   EXOCORTEX_PYTHON       (varsayılan: python3)
 ROOT="${EXOCORTEX_ROOT:-$HOME/Exocortex}"
 CACHE_DIR="${EXOCORTEX_CACHE:-$HOME/Library/Caches/Exocortex}"
 IDX="$ROOT/00-INDEKS/dosya_indeksi.tsv"
@@ -21,6 +22,7 @@ CACHE="$CACHE_DIR/dosya_indeksi.sqlite3"
 CACHE_TOOL="${0:A:h}/bul_cache.py"
 ICERIK_DB="$CACHE_DIR/icerik.sqlite3"
 ICERIK_TOOL="${0:A:h}/icerik.py"
+PYTHON="${EXOCORTEX_PYTHON:-python3}"
 REFRESH_MARKER="$ROOT/00-INDEKS/.yenile-suruyor"
 source "${0:A:h}/bul_paths.zsh"
 
@@ -34,10 +36,10 @@ fallback_dirs() {
   fi
 }
 
-# bul_cache.py ve içerik araması python3 ile çağrılıyor; 3.11+ gerekli.
+# bul_cache.py ve içerik araması "$PYTHON" ile çağrılıyor; 3.11+ gerekli.
 python_dogrula() {
   local surum
-  if surum=$(python3 -c '
+  if surum=$("$PYTHON" -c '
 import sys
 print("%d.%d.%d" % sys.version_info[:3])
 raise SystemExit(0 if sys.version_info >= (3, 11) else 1)
@@ -45,18 +47,18 @@ raise SystemExit(0 if sys.version_info >= (3, 11) else 1)
     return 0
   fi
   if [ -z "$surum" ]; then
-    print -u2 "python3 çalıştırılamadı; bul için Python 3.11 ya da üzeri gerekli."
+    print -u2 "$PYTHON çalıştırılamadı; bul için Python 3.11 ya da üzeri gerekli."
   else
-    print -u2 "bul için Python 3.11 ya da üzeri gerekli; PATH'teki python3: $surum."
+    print -u2 "bul için Python 3.11 ya da üzeri gerekli; $PYTHON sürümü: $surum."
   fi
-  print -u2 "Doğru yorumlayıcıyı PATH'in başına alın (kontrol: python3 --version)."
+  print -u2 "EXOCORTEX_PYTHON ile daha yeni bir yorumlayıcı gösterin ya da PATH'teki python3'ü yükseltin (kontrol: $PYTHON --version)."
   exit 1
 }
 
 python_dogrula
 
 escape_path() {
-  python3 "$CACHE_TOOL" escape-path "$@"
+  "$PYTHON" "$CACHE_TOOL" escape-path "$@"
 }
 
 if [ "$1" = "--escape-path" ]; then
@@ -82,7 +84,7 @@ if [ "$1" = "--cache-build" ]; then
     print -u2 "İndeks yenileniyor; önbellek bu sırada yeniden kurulamaz."
     exit 2
   fi
-  exec python3 "$CACHE_TOOL" build "$IDX" "$CACHE"
+  exec "$PYTHON" "$CACHE_TOOL" build "$IDX" "$CACHE"
 fi
 
 # macOS'ta LC_ALL=C ile TR karakterler bozulmaz
@@ -192,7 +194,7 @@ case "$1" in
     n="${2:-20}"
     case "$n" in (<->) ;; (*) print -u2 "Sayı yaz."; exit 2;; esac
     if [ -f "$CACHE" ] && [ ! -f "$REFRESH_MARKER" ]; then
-      if rows=$(python3 "$CACHE_TOOL" largest "$IDX" "$CACHE" "$n"); then
+      if rows=$("$PYTHON" "$CACHE_TOOL" largest "$IDX" "$CACHE" "$n"); then
         render_results "$rows" "" "MB" "1048576"
       else
         exit $?
@@ -210,7 +212,7 @@ case "$1" in
   -t)
     ext="${2#.}"
     if [ -f "$CACHE" ] && [ ! -f "$REFRESH_MARKER" ]; then
-      if rows=$(python3 "$CACHE_TOOL" extension "$IDX" "$CACHE" "$ext" 50); then
+      if rows=$("$PYTHON" "$CACHE_TOOL" extension "$IDX" "$CACHE" "$ext" 50); then
         render_results "$rows" "" "MB" "1048576"
       else
         exit $?
@@ -236,7 +238,7 @@ case "$1" in
   -i)
     kelime="$2"
     if [ -z "$kelime" ]; then print -u2 "Kelimе yaz."; exit 1; fi
-    icerik_results=$(python3 "$ICERIK_TOOL" search "$ICERIK_DB" "$kelime" 40 2>/dev/null) || icerik_results=""
+    icerik_results=$("$PYTHON" "$ICERIK_TOOL" search "$ICERIK_DB" "$kelime" 40 2>/dev/null) || icerik_results=""
     if [ -n "$icerik_results" ]; then
       print -r -- "$icerik_results"
     else
@@ -244,7 +246,7 @@ case "$1" in
       yedek_sonuc=""
       if [ ${#yedek_dizinler[@]} -gt 0 ]; then
         yedek_sonuc=$(grep -rilF -- "$kelime" "${yedek_dizinler[@]}" \
-          2>/dev/null | python3 -c '
+          2>/dev/null | "$PYTHON" -c '
 import sys
 sys.path.insert(0, "'"${0:A:h}"'")
 from icerik import normalize
@@ -260,7 +262,7 @@ for line in sys.stdin:
       else
         print -u2 "İçerik indeksi yok ($ICERIK_DB)."
         print -u2 "Yedek grep de sonuç vermedi: ${(j:, :)yedek_dizinler}"
-        print -u2 "Kurulum: python3 $ICERIK_TOOL build $ICERIK_DB"
+        print -u2 "Kurulum: $PYTHON $ICERIK_TOOL build $ICERIK_DB"
       fi
     fi
     ;;
@@ -272,13 +274,13 @@ for line in sys.stdin:
   *)
     kelime="$1"
     if [ -f "$CACHE" ] && [ ! -f "$REFRESH_MARKER" ]; then
-      if results=$(python3 "$CACHE_TOOL" search "$IDX" "$CACHE" "$kelime" 60); then
+      if results=$("$PYTHON" "$CACHE_TOOL" search "$IDX" "$CACHE" "$kelime" 60); then
         render_results "$results" ""
       else
         exit $?
       fi
     else
-      if results=$(python3 "$CACHE_TOOL" search-index "$IDX" "$kelime" 60); then
+      if results=$("$PYTHON" "$CACHE_TOOL" search-index "$IDX" "$kelime" 60); then
         render_results "$results" ""
       else
         exit $?

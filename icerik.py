@@ -32,6 +32,23 @@ from ortak import home_root
 # Path.stat(follow_symlinks=...) 3.10'da geldi; altında _iter_content çöker.
 MIN_PYTHON = (3, 10)
 
+
+def _exocortex_python_ile_gec() -> None:
+    """EXOCORTEX_PYTHON daha yeni bir yorumlayıcıysa süreci ona devret."""
+    hedef = os.environ.get("EXOCORTEX_PYTHON")
+    if not hedef:
+        return
+    aday = shutil.which(hedef)
+    if not aday:
+        return
+    try:
+        if os.path.realpath(aday) == os.path.realpath(sys.executable):
+            return
+        os.execv(aday, [aday, *sys.argv])
+    except OSError:
+        return
+
+
 SCHEMA_VERSION = 3
 SUPPORTED_SCHEMA_VERSIONS = {1, 2, SCHEMA_VERSION}
 TITLE_WEIGHT = 2.0
@@ -976,13 +993,15 @@ def main(arguments: list[str]) -> int:
         return 0
 
     if args.command in {"build", "update"} and sys.version_info < MIN_PYTHON:
+        _exocortex_python_ile_gec()
         print(
             "İçerik indeksi için Python "
             f"{MIN_PYTHON[0]}.{MIN_PYTHON[1]} ya da üzeri gerekli; "
             f"bu yorumlayıcı {sys.version_info.major}."
             f"{sys.version_info.minor}.{sys.version_info.micro}. "
-            "PATH'teki python3 sürümünü yükseltin "
-            "(README 3.11+ ile ölçüldü; kontrol: python3 --version).",
+            "EXOCORTEX_PYTHON ile daha yeni bir yorumlayıcı gösterin "
+            "(örn. EXOCORTEX_PYTHON=python3.14) ya da PATH'teki python3'ü "
+            "yükseltin (kontrol: python3 --version).",
             file=sys.stderr,
         )
         return 2

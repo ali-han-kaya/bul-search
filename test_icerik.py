@@ -651,5 +651,79 @@ class ContentIndexTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
 
 
+class ExocortexPythonDevretmeTests(unittest.TestCase):
+    """EXOCORTEX_PYTHON: eski yorumlayıcıdan daha yenisine devretme.
+
+    Bu özellik 2026-12-05'te kod olarak eklendi ama testsiz kaldı.
+    Devretme bir süreç değiştirme (os.execv) olduğu için yanlış yazılırsa
+    sonsuz döngü ya da sessiz ölüm üretir; bu yüzden her dal ayrı sınanır.
+    """
+
+    def test_env_yoksa_devretmez(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("EXOCORTEX_PYTHON", None)
+            with mock.patch("os.execv") as execv:
+                icerik._exocortex_python_ile_gec()
+                execv.assert_not_called()
+
+    def test_bos_env_devretmez(self):
+        with mock.patch.dict(os.environ, {"EXOCORTEX_PYTHON": ""}):
+            with mock.patch("os.execv") as execv:
+                icerik._exocortex_python_ile_gec()
+                execv.assert_not_called()
+
+    def test_kendini_gosterirse_devretmez(self):
+        """Sonsuz döngü koruması: EXOCORTEX_PYTHON zaten çalışan yorumlayıcıysa dur."""
+        with mock.patch.dict(os.environ, {"EXOCORTEX_PYTHON": sys.executable}):
+            with mock.patch("os.execv") as execv:
+                icerik._exocortex_python_ile_gec()
+                execv.assert_not_called()
+
+    def test_symlink_uzerinden_kendini_gosterirse_devretmez(self):
+        """realpath karşılaştırması symlink'i çözer; aynı yorumlayıcı iki yoldan gelirse döngü olmaz."""
+        with tempfile.TemporaryDirectory() as tmp:
+            bag = Path(tmp) / "ben"
+            bag.symlink_to(sys.executable)
+            with mock.patch.dict(os.environ, {"EXOCORTEX_PYTHON": str(bag)}):
+                with mock.patch("os.execv") as execv:
+                    icerik._exocortex_python_ile_gec()
+                    execv.assert_not_called()
+
+    def test_farkli_yorumlayiciya_devreder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sahte = Path(tmp) / "python9"
+            sahte.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            sahte.chmod(0o755)
+            with mock.patch.dict(
+                os.environ, {"EXOCORTEX_PYTHON": str(sahte)}
+            ):
+                with mock.patch("os.execv") as execv:
+                    icerik._exocortex_python_ile_gec()
+                    execv.assert_called_once()
+                    hedef, argumanlar = execv.call_args[0]
+                    self.assertEqual(hedef, str(sahte))
+                    self.assertEqual(argumanlar[0], str(sahte))
+                    self.assertEqual(argumanlar[1:], sys.argv)
+
+    def test_path_te_bulunmayan_yorumlayici_sessiz_gecer(self):
+        with mock.patch.dict(
+            os.environ, {"EXOCORTEX_PYTHON": "bu-yorumlayici-yok-12345"}
+        ):
+            with mock.patch("os.execv") as execv:
+                icerik._exocortex_python_ile_gec()
+                execv.assert_not_called()
+
+    def test_execv_oserror_atarsa_sessiz_gecer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sahte = Path(tmp) / "python9"
+            sahte.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            sahte.chmod(0o755)
+            with mock.patch.dict(
+                os.environ, {"EXOCORTEX_PYTHON": str(sahte)}
+            ):
+                with mock.patch("os.execv", side_effect=OSError("boom")):
+                    icerik._exocortex_python_ile_gec()  # istisna sızmamalı
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -199,6 +199,71 @@ class BulCacheCommandTests(unittest.TestCase):
         self.assertIn("acik.md", result.stdout)
         self.assertNotIn("EKİRDEK", result.stdout)
 
+    def test_grep_fallback_searches_every_colon_separated_dir(self):
+        birinci = self.home / "yedek-bir"
+        ikinci = self.home / "yedek-iki"
+        disarida = self.home / "yedek-disi"
+        for dizin in (birinci, ikinci, disarida):
+            dizin.mkdir()
+        sozluk = "ikili yedek kelimesi burada"
+        (birinci / "birinci.md").write_text(sozluk, encoding="utf-8")
+        (ikinci / "ikinci.md").write_text(sozluk, encoding="utf-8")
+        (disarida / "disarida.md").write_text(sozluk, encoding="utf-8")
+
+        self.env["EXOCORTEX_FALLBACK_DIRS"] = f"{birinci}:{ikinci}"
+        result = self.run_bul("-i", "ikili yedek kelimesi")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(birinci / "birinci.md"), result.stdout)
+        self.assertIn(str(ikinci / "ikinci.md"), result.stdout)
+        self.assertNotIn("disarida.md", result.stdout)
+        self.assertEqual(result.stderr, "")
+
+    def test_exocortex_python_degiskeni_bul_icinde_kullanilir(self):
+        """EXOCORTEX_PYTHON verilince 'bul' kabuğu o yorumlayıcıyı çağırmalı.
+
+        Özellik 2026-12-05'te eklendi ama test edilmemişti; env yalnız
+        belgelenmiş, kodda bağlanmamış olabilirdi. Sahte yorumlayıcı kendini
+        bir işaret dosyasına yazar, sonra gerçek python3'e devreder.
+        """
+        marker = self.home / "python-cagrildi.txt"
+        sahte = self.home / "sahte-python"
+        sahte.write_text(
+            "#!/bin/sh\n"
+            f'echo cagrildi >> "{marker}"\n'
+            'exec python3 "$@"\n',
+            encoding="utf-8",
+        )
+        sahte.chmod(0o755)
+        self.env["EXOCORTEX_PYTHON"] = str(sahte)
+
+        result = self.run_bul("-i", "durum")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(
+            marker.exists(),
+            "EXOCORTEX_PYTHON kullanilmadi; stderr: " + result.stderr,
+        )
+        self.assertGreater(marker.read_text(encoding="utf-8").count("cagrildi"), 0)
+
+    def test_exocortex_python_verilmezse_path_teki_python3_kullanilir(self):
+        """Karşı test: env yoksa sahte yorumlayıcı hiç çalışmamalı."""
+        marker = self.home / "python-cagrildi.txt"
+        sahte = self.home / "sahte-python"
+        sahte.write_text(
+            "#!/bin/sh\n"
+            f'echo cagrildi >> "{marker}"\n'
+            'exec python3 "$@"\n',
+            encoding="utf-8",
+        )
+        sahte.chmod(0o755)
+        self.env.pop("EXOCORTEX_PYTHON", None)
+
+        result = self.run_bul("-i", "durum")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists(), "env yokken sahte yorumlayici calisti")
+
     def test_escape_path_command_preserves_unicode_and_encodes_controls(self):
         path = "./notlar/çalışma\\klasörü\tsekme\nyeni\rkontrol\x01\x7f.md"
 

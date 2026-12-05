@@ -27,7 +27,7 @@ source "${0:A:h}/bul_paths.zsh"
 # İçerik indeksi yoksa yapılan yedek arama klasörleri.
 fallback_dirs() {
   if [ -n "${EXOCORTEX_FALLBACK_DIRS:-}" ]; then
-    print -r -- "${EXOCORTEX_FALLBACK_DIRS//:/$'\n'}"
+    print -rl -- "${(@s.:.)EXOCORTEX_FALLBACK_DIRS}"
   else
     print -r -- "$HOME/Desktop"
     print -r -- "$HOME/Documents"
@@ -219,8 +219,11 @@ case "$1" in
     if [ -n "$icerik_results" ]; then
       print -r -- "$icerik_results"
     else
-      grep -rilF -- "$kelime" "${(@f)$(fallback_dirs)}" \
-        2>/dev/null | python3 -c '
+      yedek_dizinler=("${(@f)$(fallback_dirs)}")
+      yedek_sonuc=""
+      if [ ${#yedek_dizinler[@]} -gt 0 ]; then
+        yedek_sonuc=$(grep -rilF -- "$kelime" "${yedek_dizinler[@]}" \
+          2>/dev/null | python3 -c '
 import sys
 sys.path.insert(0, "'"${0:A:h}"'")
 from icerik import normalize
@@ -229,7 +232,15 @@ for line in sys.stdin:
     name = path.rsplit("/", 1)[-1]
     if "cekirdek" not in normalize(name):
         print(path)
-' | head -40
+' | head -40) || yedek_sonuc=""
+      fi
+      if [ -n "$yedek_sonuc" ]; then
+        print -r -- "$yedek_sonuc"
+      else
+        print -u2 "İçerik indeksi yok ($ICERIK_DB)."
+        print -u2 "Yedek grep de sonuç vermedi: ${(j:, :)yedek_dizinler}"
+        print -u2 "Kurulum: python3 $ICERIK_TOOL build $ICERIK_DB"
+      fi
     fi
     ;;
 

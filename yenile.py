@@ -18,6 +18,7 @@ import tempfile
 import time
 
 import bul_cache
+from ortak import home_root
 
 
 HEADER = b"KAYNAK\tBOYUT_BAYT\tYOL_ESCAPED_V1\n"
@@ -490,7 +491,7 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument(
         "--home",
         type=Path,
-        default=Path(os.environ.get("EXOCORTEX_HOME") or Path.home()),
+        default=home_root(),
     )
     parser.add_argument(
         "--icloud-root",

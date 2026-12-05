@@ -34,6 +34,27 @@ fallback_dirs() {
   fi
 }
 
+# bul_cache.py ve içerik araması python3 ile çağrılıyor; 3.11+ gerekli.
+python_dogrula() {
+  local surum
+  if surum=$(python3 -c '
+import sys
+print("%d.%d.%d" % sys.version_info[:3])
+raise SystemExit(0 if sys.version_info >= (3, 11) else 1)
+' 2>/dev/null); then
+    return 0
+  fi
+  if [ -z "$surum" ]; then
+    print -u2 "python3 çalıştırılamadı; bul için Python 3.11 ya da üzeri gerekli."
+  else
+    print -u2 "bul için Python 3.11 ya da üzeri gerekli; PATH'teki python3: $surum."
+  fi
+  print -u2 "Doğru yorumlayıcıyı PATH'in başına alın (kontrol: python3 --version)."
+  exit 1
+}
+
+python_dogrula
+
 escape_path() {
   python3 "$CACHE_TOOL" escape-path "$@"
 }

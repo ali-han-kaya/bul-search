@@ -82,9 +82,17 @@ Requirements:
 - macOS — measured on macOS 27.2. `saglik` uses `launchctl`, `yenile.py` uses
   `syslog`, `bul_cache.py` uses `fcntl`. The search path itself is portable;
   Linux was not tried.
-- Python 3.11 or newer — measured on 3.11.15 and 3.14.6. (Below 3.13,
-  `Path.is_file()` raises `PermissionError` on unreadable directories; the code
-  handles both behaviours explicitly, see `_is_file_quietly` in `icerik.py`.)
+- Python 3.11 or newer — measured on 3.11.15 and 3.14.6. This is a requirement
+  on the interpreter `PATH` resolves as **`python3`**, not on whichever one you
+  use to start a script: `bul` shells out to `python3` for every cache lookup
+  and for the content search, and the tests spawn it too. Check it with
+  `python3 --version`; if your shell has 3.9 (macOS's stock one) and the good
+  interpreter lives elsewhere, put it first on `PATH`.
+  Below 3.10, `python3 icerik.py build` and `update` stop with an explicit
+  version message and exit `2` instead of a traceback —
+  `Path.stat(follow_symlinks=...)` needs 3.10. (Below 3.13, `Path.is_file()`
+  raises `PermissionError` on unreadable directories; the code handles both
+  behaviours explicitly, see `_is_file_quietly` in `icerik.py`.)
 - `zsh`, `sqlite3` (both ship with macOS).
 - Optional: `pdftotext` (poppler) for PDF content extraction. Without it, PDFs
   are skipped, not fatal.
@@ -142,7 +150,10 @@ personal setup (launchd jobs, the author's `~/.config/opencode` command files)
 skip themselves when those are absent.
 
 Measured: Python 3.11.15 and 3.14.6 both give `Ran=53/55/8/9`, every file exits
-`0`; `test_saglik.py` reports `OK (skipped=1)`.
+`0`; `test_saglik.py` reports `OK (skipped=1)`. That measurement assumes
+`python3` on `PATH` is the same 3.11+ interpreter, because the tests spawn
+`python3` rather than reusing the interpreter that runs them. With macOS's stock
+3.9.6 first on `PATH`, `test_bul_cache.py` fails even when the runner is 3.14.
 
 ---
 

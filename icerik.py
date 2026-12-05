@@ -26,6 +26,11 @@ import tempfile
 import time
 import unicodedata
 
+from ortak import home_root
+
+
+# Path.stat(follow_symlinks=...) 3.10'da geldi; altında _iter_content çöker.
+MIN_PYTHON = (3, 10)
 
 SCHEMA_VERSION = 3
 SUPPORTED_SCHEMA_VERSIONS = {1, 2, SCHEMA_VERSION}
@@ -936,13 +941,23 @@ def main(arguments: list[str]) -> int:
 
     build_parser = subparsers.add_parser("build")
     build_parser.add_argument("db", type=Path)
-    build_parser.add_argument("--home", type=Path, default=Path.home())
+    build_parser.add_argument(
+        "--home",
+        type=Path,
+        default=home_root(),
+        help="ana kök (varsayılan: EXOCORTEX_HOME ya da $HOME)",
+    )
     build_parser.add_argument("--icloud-root", type=Path)
     build_parser.add_argument("--max-docs", type=int)
 
     update_parser = subparsers.add_parser("update")
     update_parser.add_argument("db", type=Path)
-    update_parser.add_argument("--home", type=Path, default=Path.home())
+    update_parser.add_argument(
+        "--home",
+        type=Path,
+        default=home_root(),
+        help="ana kök (varsayılan: EXOCORTEX_HOME ya da $HOME)",
+    )
     update_parser.add_argument("--icloud-root", type=Path)
 
     search_parser = subparsers.add_parser("search")
@@ -960,13 +975,25 @@ def main(arguments: list[str]) -> int:
         print(normalize(args.text))
         return 0
 
+    if args.command in {"build", "update"} and sys.version_info < MIN_PYTHON:
+        print(
+            "İçerik indeksi için Python "
+            f"{MIN_PYTHON[0]}.{MIN_PYTHON[1]} ya da üzeri gerekli; "
+            f"bu yorumlayıcı {sys.version_info.major}."
+            f"{sys.version_info.minor}.{sys.version_info.micro}. "
+            "PATH'teki python3 sürümünü yükseltin "
+            "(README 3.11+ ile ölçüldü; kontrol: python3 --version).",
+            file=sys.stderr,
+        )
+        return 2
+
     if args.command == "update" and not args.db.exists():
         print("İçerik indeksi bulunamadı; tam indeks kuruluyor.", file=sys.stderr)
         args.command = "build"
         args.max_docs = None
 
     if args.command == "build":
-        icloud_root = args.icloud_root or default_icloud_root()
+        icloud_root = args.icloud_root or default_icloud_root(args.home)
         try:
             with _exclusive_lock(args.db):
                 stats = build(args.db, args.home, icloud_root, args.max_docs)
@@ -1001,7 +1028,7 @@ def main(arguments: list[str]) -> int:
         return 0
 
     if args.command == "update":
-        icloud_root = args.icloud_root or default_icloud_root()
+        icloud_root = args.icloud_root or default_icloud_root(args.home)
         try:
             with _exclusive_lock(args.db):
                 stats = update(args.db, args.home, icloud_root)

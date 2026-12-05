@@ -1,0 +1,167 @@
+# `bul` — a local file search stack that works when Spotlight doesn't
+
+A small, dependency-free search stack for macOS built around a single idea:
+**keep your own index**. It searches file names and file contents from a
+SQLite cache it builds itself, so it keeps working when Spotlight indexing is
+broken, rebuilding, or simply wrong.
+
+Written in pure Python 3 + zsh. No third-party packages. Everything lives in
+`~`.
+
+> Code comments and docstrings are in Turkish (the author's working language).
+> This README is in English so the tool is usable outside that context.
+
+---
+
+## What is in here
+
+| File | Role |
+|---|---|
+| `bul` | The command you type. Dispatches to the index cache or to a plain grep fallback. |
+| `bul_paths.zsh` | Decodes the index path format (`YOL_ESCAPED_V1`) and expands it back to a real path. |
+| `bul_cache.py` | Builds and queries the SQLite cache; also builds the index directly. |
+| `yenile.py` | Refreshes the path index and its cache (full build, atomic swap). |
+| `icerik.py` | Content index: extracts text from PDF/DOCX/HTML/RTF/plain text into SQLite and searches it. |
+| `saglik` | Read-only health report: index sizes, scheduled jobs, disk, logs. |
+| `test_*.py` | 125 tests, standard library `unittest` only. |
+
+### Commands
+
+```
+bul <word>              file names containing <word>
+bul -i <word>           file contents containing <word>  (content index; grep fallback)
+bul -b <N>              the N largest files in the index
+bul -t <ext>            files with a given extension
+bul --cache-build       build/refresh the SQLite cache from the TSV index
+bul --escape-path <p>   escape a path for the TSV `YOL` column
+```
+
+```
+python3 yenile.py                 # refresh path index + cache
+python3 icerik.py build  DB       # build content index
+python3 icerik.py update DB       # incremental update
+python3 icerik.py search DB WORD 40
+./saglik                          # health report, changes nothing
+```
+
+---
+
+## How it works
+
+1. **Path index** — a TSV file, one line per file: `SOURCE<TAB>BYTES<TAB>ESCAPED_PATH`.
+   Paths are stored relative (`./Documents/x.pdf`); the source column
+   (`MAC`, `ICLOUD`, `APPS`) tells the reader which root to prepend. Control
+   characters in paths are escaped (`\t`, `\n`, `\xHH`), so a path containing a
+   newline or a tab cannot corrupt the index.
+2. **Cache** — the same index loaded into SQLite for fast lookups by name,
+   size, or extension. Rebuilt only when the index signature changes.
+3. **Content index** — text is extracted from supported documents into SQLite
+   and searched. If the content index is missing, `bul -i` falls back to a
+   bounded `grep` over a few directories instead of failing.
+
+The index is disposable. Deleting it costs one rebuild, never data.
+
+---
+
+## Install
+
+```sh
+git clone <this repo> ~/bin/bul
+chmod +x ~/bin/bul/bul ~/bin/bul/saglik
+export PATH="$HOME/bin/bul:$PATH"        # add to ~/.zshrc to keep it
+```
+
+Then build the first index:
+
+```sh
+EXOCORTEX_HOME="$HOME" python3 ~/bin/bul/yenile.py
+```
+
+Requirements:
+
+- macOS — measured on macOS 27.2. `saglik` uses `launchctl`, `yenile.py` uses
+  `syslog`, `bul_cache.py` uses `fcntl`. The search path itself is portable;
+  Linux was not tried.
+- Python 3.11 or newer — measured on 3.11.15 and 3.14.6. (Below 3.13,
+  `Path.is_file()` raises `PermissionError` on unreadable directories; the code
+  handles both behaviours explicitly, see `_is_file_quietly` in `icerik.py`.)
+- `zsh`, `sqlite3` (both ship with macOS).
+- Optional: `pdftotext` (poppler) for PDF content extraction. Without it, PDFs
+  are skipped, not fatal.
+
+---
+
+## Configuration
+
+Every path is overridable. Nothing is hardcoded to a particular user.
+
+| Variable | Default | Used by |
+|---|---|---|
+| `EXOCORTEX_HOME` | `$HOME` | root that `MAC` source paths expand into |
+| `EXOCORTEX_ROOT` | `$HOME/Exocortex` | where the TSV index lives |
+| `EXOCORTEX_CACHE` | `$HOME/Library/Caches/Exocortex` | SQLite caches |
+| `EXOCORTEX_LOGS` | `$HOME/Library/Logs/Exocortex` | log directory |
+| `EXOCORTEX_ICLOUD` | `$HOME/Library/Mobile Documents/com~apple~CloudDocs` | iCloud root |
+| `EXOCORTEX_APPS` | `/Applications` | root that `APPS` source paths expand into |
+| `EXOCORTEX_FALLBACK_DIRS` | `~/Desktop:~/Documents` | colon-separated dirs for the grep fallback |
+
+Example: index only a scratch tree, with no iCloud and no `/Applications`:
+
+```sh
+export EXOCORTEX_HOME="$HOME/testhome"
+export EXOCORTEX_ROOT="$HOME/testhome"
+export EXOCORTEX_CACHE="$HOME/testhome/cache"
+export EXOCORTEX_ICLOUD="$HOME/testhome/icloud"
+export EXOCORTEX_APPS="$HOME/testhome/apps"
+python3 yenile.py
+bul report
+```
+
+`EXOCORTEX_ROOT` is the **root**, not the index folder: the index is written to
+`$EXOCORTEX_ROOT/00-INDEKS/dosya_indeksi.tsv`.
+
+**A source must contain at least one file.** `yenile.py` refuses to write an
+index when a declared source (`MAC`, `ICLOUD`, `APPS`) turns up empty — it
+exits `2` with `... kaynağında dosya bulunamadı`. This is the tool telling you
+a path is probably wrong. In the example above, put one file under `icloud/`
+and one under `apps/` before running it, or point `EXOCORTEX_ICLOUD` and
+`EXOCORTEX_APPS` at directories that already have content.
+
+---
+
+## Tests
+
+```sh
+for t in test_bul_cache.py test_icerik.py test_yenile.py test_saglik.py; do
+  python3 "$t"
+done
+```
+
+125 tests, no network, no third-party packages. Tests that need this machine's
+personal setup (launchd jobs, the author's `~/.config/opencode` command files)
+skip themselves when those are absent.
+
+Measured: Python 3.11.15 and 3.14.6 both give `Ran=53/55/8/9`, every file exits
+`0`; `test_saglik.py` reports `OK (skipped=1)`.
+
+---
+
+## Limits — read before relying on it
+
+- **macOS is the only tested platform.** Linux was not tried. `saglik` and the
+  scheduled-refresh path are macOS-specific.
+- **`saglik` contains sections specific to the author's machine** (a Lean/elan
+  block, launchd job names). They print `YOK` ("absent") elsewhere — they do
+  not fail, but they are noise.
+- **Not a general-purpose indexer.** It indexes what you point it at; it does
+  not watch the filesystem. Refresh is something you run.
+- **The content index extracts text; it does not OCR.** A scanned PDF has no
+  searchable text.
+- **No ranking.** Results are matches, in index order. This is a lookup tool,
+  not a search engine.
+
+---
+
+## Licence
+
+MIT — see `LICENSE`.

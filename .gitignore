@@ -1,0 +1,24 @@
+# Build and run artefacts — never part of the source tree.
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Virtual environments
+.venv/
+venv/
+
+# Local index and cache files, if anyone builds them inside the checkout
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+00-INDEKS/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# NOTE: index the *tools*, not your data. If you ever find yourself about to
+# add an index or a document to this repo, stop — that content belongs to the
+# user's machine, not to the source tree.

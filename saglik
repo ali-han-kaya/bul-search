@@ -1,0 +1,103 @@
+#!/bin/zsh
+# saglik — Exocortex sistem sağlık kontrolü.
+# Kullanım: saglik
+# Tüm parçaları tek bakışta raporlar; sadece okur, hiçbir şeyi değiştirmez.
+#
+# Yollar ortam değişkenleriyle değiştirilebilir:
+#   EXOCORTEX_ROOT   (varsayılan: $HOME/Exocortex)
+#   EXOCORTEX_CACHE  (varsayılan: $HOME/Library/Caches/Exocortex)
+#   EXOCORTEX_LOGS   (varsayılan: $HOME/Library/Logs/Exocortex)
+
+ROOT="${EXOCORTEX_ROOT:-$HOME/Exocortex}"
+CACHE_DIR="${EXOCORTEX_CACHE:-$HOME/Library/Caches/Exocortex}"
+
+ICERIK="$CACHE_DIR/icerik.sqlite3"
+CACHE="$CACHE_DIR/dosya_indeksi.sqlite3"
+TSV="$ROOT/00-INDEKS/dosya_indeksi.tsv"
+LOGS="${EXOCORTEX_LOGS:-$HOME/Library/Logs/Exocortex}"
+
+say() { print -r -- "$@"; }
+
+say "== İçerik indeksi =="
+if [ -f "$ICERIK" ]; then
+  v=$(sqlite3 "$ICERIK" "PRAGMA user_version;" 2>/dev/null) || v="?"
+  n=$(sqlite3 "$ICERIK" "SELECT COUNT(*) FROM docs;" 2>/dev/null) || n="?"
+  say "  var, sürüm=$v, belge sayısı=$n"
+  junk=$(sqlite3 "$ICERIK" "SELECT COUNT(*) FROM docs WHERE path GLOB '*__MACOSX*' OR path GLOB '*/miniforge/*';" 2>/dev/null) || junk="?"
+  if [ "$junk" = "0" ]; then
+    say "  çöp dosya (__MACOSX/miniforge): yok"
+  else
+    say "  UYARI: çöp dosya sayısı=$junk (yeniden build gerekli)"
+  fi
+else
+  say "  YOK (06:00-21:00 görevleri tam kurulumla onarır)"
+fi
+
+say "== Yol indeksi =="
+if [ -f "$TSV" ]; then
+  say "  TSV: var, $(awk 'END{print NR-1}' "$TSV") kayıt, $(stat -f '%Sm' "$TSV")"
+else
+  say "  TSV: YOK"
+fi
+if [ -f "$CACHE" ]; then
+  v=$(sqlite3 "$CACHE" "PRAGMA user_version;" 2>/dev/null) || v="?"
+  say "  önbellek: var, sürüm=$v"
+else
+  say "  önbellek: YOK (bul TSV üzerinden yavaş aramaya düşer)"
+fi
+
+say "== Zamanlanmış görevler =="
+launchctl list | grep -i exocortex || say "  YOK"
+for svc in com.exocortex.content-refresh com.exocortex.content-update com.exocortex.index-refresh; do
+  target=$(launchctl print "gui/$(id -u)/$svc" 2>/dev/null | grep -o -m 1 "$ROOT/bin/[^\"']*" | head -n 1)
+  if [[ "$target" == "$ROOT/bin/"* ]]; then
+    say "  $svc → $target"
+  else
+    say "  UYARI: $svc → '$target' (kanonik betiğe bağlı değil!)"
+  fi
+done
+
+say "== Disk =="
+df -h / | tail -1 | awk '{print "  boş alan:", $4, "(tam kurulum sırasında ~11 GB ek gerekir)"}'
+
+say "== Lean / elan =="
+# §12.14: elan'ın varsayılanı `stable`'a dönerse 3. katman kırılır (§12.8.1).
+# Ayrıca asıl kök neden kontrol edilir: varsayılan KURULU bir toolchain'e
+# işaret etmiyorsa elan indirmeye çalışır — 14 Eki krizinin kaynağı buydu.
+ELAN_SETTINGS="$HOME/.elan/settings.toml"
+LEAN_PIN="leanprover/lean4:v4.14.0"
+if [ -f "$ELAN_SETTINGS" ]; then
+  elan_def=$(grep -m1 '^default_toolchain' "$ELAN_SETTINGS" | sed 's/.*= *"\(.*\)".*/\1/')
+  if [ -z "$elan_def" ]; then
+    say "  UYARI: default_toolchain okunamadı ($ELAN_SETTINGS)"
+  elif [ "$elan_def" = "$LEAN_PIN" ]; then
+    say "  varsayılan = $elan_def (beklenenle aynı)"
+  else
+    say "  UYARI: varsayılan = '$elan_def', beklenen = '$LEAN_PIN'"
+    say "         3. katman kırık — 1. ve 2. katman korur (§12.8.1)"
+  fi
+  # slug dönüşümü verify_delivery.py ile birebir aynı (§12.8.1).
+  # zsh ${var//pat/repl} yerine sed kullanıldı: zsh biçiminde `/` ayraç
+  # olduğu için `${slug//:---}` yanlışlıkla `:---` DİZİSİNİ siliyor ve
+  # `:` hiç dönüşmüyor (Hata 20 — 15 Eki'de testte yakalandı).
+  slug=$(printf '%s' "$elan_def" | sed -e 's|/|-|g' -e 's|:|---|g' -e 's|leanprover-|leanprover--|')
+  if [ -n "$elan_def" ] && [ -x "$HOME/.elan/toolchains/$slug/bin/lean" ]; then
+    say "  kurulu: $slug ($("$HOME/.elan/toolchains/$slug/bin/lean" --version 2>/dev/null | cut -d, -f1 | sed 's/^Lean (version //'))"
+  else
+    say "  UYARI: '$elan_def' KURULU DEĞİL → elan indirmeye çalışır"
+    say "         (14 Eki krizinin kök nedeni — §12.2)"
+  fi
+  tmp_sz=$(du -sk "$HOME/.elan/tmp" 2>/dev/null | awk '{print $1}')
+  say "  elan/tmp: ${tmp_sz:-?} KB (kısmi indirikler birikirse kriz belirtisi)"
+else
+  say "  $ELAN_SETTINGS YOK"
+fi
+
+say "== Son günlük kayıtları =="
+for f in content-update content-refresh index-refresh; do
+  if [ -f "$LOGS/$f.log" ]; then
+    say "  $f ($(stat -f '%Sm' "$LOGS/$f.log")): $(tail -1 "$LOGS/$f.log")"
+  else
+    say "  $f: günlük yok"
+  fi
+done

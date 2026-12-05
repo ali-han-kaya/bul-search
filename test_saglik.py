@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+SAGLIK = Path(__file__).with_name("saglik")
+HOME = Path.home()
+COMMAND_DIR = HOME / ".config" / "opencode" / "command"
+COMMAND_FILE = COMMAND_DIR / "exocortex.md"
+PAKET_FILE = COMMAND_DIR / "exocortex-paket.md"
+EXOCORTEX_ROOT = Path(os.environ.get("EXOCORTEX_ROOT") or (HOME / "Exocortex"))
+# Komut dosyalarındaki mutlak yollar: gerçek ev dizinine göre.
+_HOME_RE = re.compile(re.escape(str(HOME)) + r"/[^\s`\"*]+")
+
+
+def _live_launchd_services() -> bool:
+    """Bu makinede com.exocortex.* launchd görevleri kurulu mu?"""
+    try:
+        proc = subprocess.run(
+            ["launchctl", "list"], capture_output=True, text=True, check=False
+        )
+    except OSError:
+        return False
+    return "exocortex" in proc.stdout.lower()
+
+
+class SaglikCommandTests(unittest.TestCase):
+    def test_reports_missing_components_gracefully(self):
+        with tempfile.TemporaryDirectory() as temp:
+            env = os.environ.copy()
+            env["HOME"] = temp
+            proc = subprocess.run(
+                ["zsh", str(SAGLIK)],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("== İçerik indeksi ==", proc.stdout)
+        self.assertIn("YOK", proc.stdout)
+
+    def test_live_home_reports_all_components(self):
+        if not _live_launchd_services():
+            self.skipTest("bu makinede com.exocortex.* launchd görevi yok")
+        proc = subprocess.run(
+            ["zsh", str(SAGLIK)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("== İçerik indeksi ==", proc.stdout)
+        self.assertIn("çöp dosya", proc.stdout)
+        self.assertIn(
+            f"com.exocortex.content-refresh → {EXOCORTEX_ROOT}/bin/icerik.py",
+            proc.stdout,
+        )
+        self.assertIn(
+            f"com.exocortex.index-refresh → {EXOCORTEX_ROOT}/bin/yenile.py",
+            proc.stdout,
+        )
+
+
+class CommandFileGuardTests(unittest.TestCase):
+    def test_all_command_files_paths_exist(self):
+        if not COMMAND_DIR.is_dir():
+            self.skipTest("komut klasörü yok")
+        files = sorted(COMMAND_DIR.glob("*.md"))
+        self.assertTrue(files, "komut dosyası bulunamadı")
+        for command_file in files:
+            with self.subTest(command=command_file.name):
+                text = command_file.read_text(encoding="utf-8")
+                paths = sorted(set(re.findall(_HOME_RE, text)))
+                self.assertTrue(paths, "komutta mutlak yol bulunamadı")
+                for path in paths:
+                    self.assertTrue(
+                        Path(path).exists(), f"komutta olmayan yol: {path}"
+                    )
+
+    def test_command_paths_exist_and_scripts_executable(self):
+        if not COMMAND_FILE.is_file():
+            self.skipTest("komut dosyası yok")
+        text = COMMAND_FILE.read_text(encoding="utf-8")
+        paths = sorted(set(re.findall(_HOME_RE, text)))
+        self.assertTrue(paths, "komutta mutlak yol bulunamadı")
+        for path in paths:
+            self.assertTrue(Path(path).exists(), f"komutta olmayan yol: {path}")
+        for script in ("icerik.py", "bul", "saglik"):
+            matches = [p for p in paths if p.endswith("/" + script)]
+            self.assertTrue(matches, f"komut {script} yolunu içermiyor")
+            self.assertTrue(
+                os.access(matches[0], os.X_OK), f"{script} çalıştırılabilir değil"
+            )
+        self.assertIn("icerik.sqlite3", text, "komut indeks yolunu içermiyor")
+
+    def test_saglik_log_names_match_plist_outputs(self):
+        import plistlib
+
+        agents = HOME / "Library" / "LaunchAgents"
+        if not agents.is_dir():
+            self.skipTest("launchd klasörü yok")
+        expected = set()
+        for plist in sorted(agents.glob("com.exocortex.*.plist")):
+            with open(plist, "rb") as stream:
+                data = plistlib.load(stream)
+            output = data.get("StandardOutPath", "")
+            if output:
+                expected.add(Path(output).stem)
+        self.assertTrue(expected, "plist çıktısı bulunamadı")
+        text = SAGLIK.read_text(encoding="utf-8")
+        for name in sorted(expected):
+            self.assertIn(name, text, f"saglik {name} günlüğünü okumuyor")
+
+    def test_paket_command_uses_number_selection(self):
+        if not PAKET_FILE.is_file():
+            self.skipTest("paket komutu yok")
+        text = PAKET_FILE.read_text(encoding="utf-8")
+        self.assertIn(
+            "NUMARA", text, "paket komutu numarayla seçim kuralını içermeli"
+        )
+        self.assertIn(
+            "harfi harfine", text, "paket komutu aynen-kopya kuralını içermeli"
+        )
+
+    def test_exocortex_command_requires_claim_numbers(self):
+        if not COMMAND_FILE.is_file():
+            self.skipTest("komut dosyası yok")
+        text = COMMAND_FILE.read_text(encoding="utf-8")
+        self.assertIn(
+            "destekleyen sonucun numarasını",
+            text,
+            "arama komutu iddia-numarası kuralını içermeli",
+        )
+        self.assertIn(
+            "harfi harfine kopyala",
+            text,
+            "arama komutu kaynak-yolu aynen-kopya kuralını içermeli",
+        )
+        self.assertGreaterEqual(
+            text.count("harfi harfine"),
+            2,
+            "aynen-kopya kuralı hem Kaynaklar hem yol-düşüş adımında olmalı",
+        )
+
+    def test_command_files_carry_change_stamp(self):
+        if not COMMAND_DIR.is_dir():
+            self.skipTest("komut klasörü yok")
+        files = sorted(COMMAND_DIR.glob("*.md"))
+        self.assertTrue(files, "komut dosyası bulunamadı")
+        for command_file in files:
+            with self.subTest(command=command_file.name):
+                text = command_file.read_text(encoding="utf-8")
+                self.assertRegex(
+                    text,
+                    r"SON-DEĞİŞİKLİK: \d{4}-\d{2}-\d{2}",
+                    "komutta tarihli oturum damgası olmalı",
+                )
+
+
+class GitGuardTests(unittest.TestCase):
+    def test_git_keeps_private_file_ignored_and_untracked(self):
+        repo = Path(__file__).resolve().parent.parent
+        if not (repo / ".git").exists():
+            self.skipTest("git deposu yok")
+        ignored = subprocess.run(
+            ["git", "-C", str(repo), "check-ignore", "CEKIRDEK.md"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            ignored.returncode, 0, "CEKIRDEK.md git tarafından yoksayılmıyor!"
+        )
+        tracked = subprocess.run(
+            ["git", "-C", str(repo), "ls-files"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(tracked.returncode, 0, tracked.stderr)
+        self.assertNotIn("CEKIRDEK.md", tracked.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

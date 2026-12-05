@@ -1,0 +1,256 @@
+#!/bin/zsh
+# bul — dosya ara. Spotlight bozukken çalışır.
+# Kullanım:  bul <kelime>          → dosya adında geçenler
+#           bul -i <kelime>       → içeriğinde geçenler (içerik indeksinden; indeks yoksa grep)
+#           bul -b <bayt>          → en büyük N dosya
+#           bul -t <uzanti>        → uzantıya göre (orn: pdf, md, zip)
+#           bul --escape-path <yol> → TSV YOL alanı için görünür kaçışlar
+# YOL_ESCAPED_V1: literal backslash=\\, tab=\t, newline=\n, CR=\r, other C0/DEL=\xHH.
+
+set -e
+# Yollar ortam değişkenleriyle değiştirilebilir:
+#   EXOCORTEX_ROOT          (varsayılan: $HOME/Exocortex)
+#   EXOCORTEX_CACHE         (varsayılan: $HOME/Library/Caches/Exocortex)
+#   EXOCORTEX_ICLOUD        (varsayılan: $HOME/Library/Mobile Documents/com~apple~CloudDocs)
+#   EXOCORTEX_FALLBACK_DIRS (iki nokta ile ayrılmış; varsayılan: ~/Desktop:~/Documents)
+ROOT="${EXOCORTEX_ROOT:-$HOME/Exocortex}"
+CACHE_DIR="${EXOCORTEX_CACHE:-$HOME/Library/Caches/Exocortex}"
+IDX="$ROOT/00-INDEKS/dosya_indeksi.tsv"
+ICL="${EXOCORTEX_ICLOUD:-$HOME/Library/Mobile Documents/com~apple~CloudDocs}"
+CACHE="$CACHE_DIR/dosya_indeksi.sqlite3"
+CACHE_TOOL="${0:A:h}/bul_cache.py"
+ICERIK_DB="$CACHE_DIR/icerik.sqlite3"
+ICERIK_TOOL="${0:A:h}/icerik.py"
+REFRESH_MARKER="$ROOT/00-INDEKS/.yenile-suruyor"
+source "${0:A:h}/bul_paths.zsh"
+
+# İçerik indeksi yoksa yapılan yedek arama klasörleri.
+fallback_dirs() {
+  if [ -n "${EXOCORTEX_FALLBACK_DIRS:-}" ]; then
+    print -r -- "${EXOCORTEX_FALLBACK_DIRS//:/$'\n'}"
+  else
+    print -r -- "$HOME/Desktop"
+    print -r -- "$HOME/Documents"
+  fi
+}
+
+escape_path() {
+  python3 "$CACHE_TOOL" escape-path "$@"
+}
+
+if [ "$1" = "--escape-path" ]; then
+  if [ "$#" -ne 2 ]; then
+    print -u2 "Kullanım: bul --escape-path <yol>"
+    exit 2
+  fi
+  escape_path "$2"
+  exit 0
+fi
+
+if [ ! -f "$IDX" ]; then
+  print -u2 "İndeks yok. Önce Faz 1'i çalıştır."
+  exit 1
+fi
+
+if [ "$1" = "--cache-build" ]; then
+  if [ "$#" -ne 1 ]; then
+    print -u2 "Kullanım: bul --cache-build"
+    exit 2
+  fi
+  if [ -f "$REFRESH_MARKER" ]; then
+    print -u2 "İndeks yenileniyor; önbellek bu sırada yeniden kurulamaz."
+    exit 2
+  fi
+  exec python3 "$CACHE_TOOL" build "$IDX" "$CACHE"
+fi
+
+# macOS'ta LC_ALL=C ile TR karakterler bozulmaz
+export LC_ALL=C
+
+validate_index() {
+  local details header
+  if details=$(awk -F $'\t' '
+    NR == 1 {
+      if ($0 != "KAYNAK\tBOYUT_BAYT\tYOL" &&
+          $0 != "KAYNAK\tBOYUT_BAYT\tYOL_ESCAPED_V1") {
+        print "satir=1 baslik_desteklenmiyor"
+        bad++
+      }
+      next
+    }
+    NF != 3 {
+      bad++
+      if (bad <= 8) printf "satir=%d sutun=%d\n", NR, NF
+    }
+    END {
+      if (bad > 0) {
+        printf "bozuk_satir_sayisi=%d\n", bad
+        exit 1
+      }
+    }
+  ' "$IDX"); then
+    if ! IFS= read -r header < "$IDX" && [[ -z "$header" ]]; then
+      print -u2 -- "İndeks başlığı okunamadı; sonuç üretilmedi."
+      return 2
+    fi
+    if [[ "$header" == $'KAYNAK\tBOYUT_BAYT\tYOL' ]]; then
+      YOL_FORMAT="YOL"
+    elif [[ "$header" == $'KAYNAK\tBOYUT_BAYT\tYOL_ESCAPED_V1' ]]; then
+      YOL_FORMAT="YOL_ESCAPED_V1"
+    else
+      print -u2 -- "İndeks yolu biçimi tanınmıyor; sonuç üretilmedi."
+      return 2
+    fi
+    return 0
+  else
+    print -u2 -- "$details"
+    print -u2 "İndeks TSV biçimi geçersiz; sonuç üretilmedi."
+    return 2
+  fi
+}
+
+render_results() {
+  local rows="$1"
+  local default_format="$2"
+  local unit="${3:-KB}"
+  local divisor="${4:-1024}"
+  local kaynak boyut yol yol_format escaped_output printf_format
+  local -i index
+  local -a sources size_values resolved_paths escaped_paths
+
+  case "$unit" in
+    KB)
+      printf_format="%-6s %9.1f KB  %s\n"
+      ;;
+    MB)
+      printf_format="%-6s %8.1f MB  %s\n"
+      ;;
+    *)
+      print -u2 -- "Sonuç ölçü birimi tanınmıyor."
+      return 2
+      ;;
+  esac
+
+  if [ -z "$rows" ]; then
+    return 0
+  fi
+
+  while IFS=$'\t' read -r kaynak boyut yol yol_format; do
+    if [ -z "$yol_format" ]; then
+      yol_format="$default_format"
+    fi
+    if ! tam_yol "$kaynak" "$yol" "$yol_format" >/dev/null; then
+      return 2
+    fi
+    sources+=("$kaynak")
+    size_values+=("$boyut")
+    resolved_paths+=("$REPLY")
+  done <<< "$rows"
+
+  if (( ${#resolved_paths[@]} == 0 )); then
+    return 0
+  fi
+  if ! escaped_output=$(escape_path "${resolved_paths[@]}"); then
+    return 2
+  fi
+  escaped_paths=("${(@f)escaped_output}")
+  if (( ${#escaped_paths[@]} != ${#resolved_paths[@]} )); then
+    print -u2 -- "Yollar güvenli biçimde gösterilemedi; sonuç üretilmedi."
+    return 2
+  fi
+
+  for (( index = 1; index <= ${#resolved_paths[@]}; index++ )); do
+    printf "$printf_format" "${sources[index]}" \
+      "$(echo "${size_values[index]}/$divisor" | bc -l 2>/dev/null || echo 0)" \
+      "${escaped_paths[index]}"
+  done
+}
+
+case "$1" in
+  -b)
+    n="${2:-20}"
+    case "$n" in (<->) ;; (*) print -u2 "Sayı yaz."; exit 2;; esac
+    if [ -f "$CACHE" ] && [ ! -f "$REFRESH_MARKER" ]; then
+      if rows=$(python3 "$CACHE_TOOL" largest "$IDX" "$CACHE" "$n"); then
+        render_results "$rows" "" "MB" "1048576"
+      else
+        exit $?
+      fi
+    else
+      validate_index
+      if rows=$(tail -n +2 "$IDX" | sort -t$'\t' -k2 -rn | head -"$n"); then
+        render_results "$rows" "$YOL_FORMAT" "MB" "1048576"
+      else
+        exit $?
+      fi
+    fi
+    ;;
+
+  -t)
+    ext="${2#.}"
+    if [ -f "$CACHE" ] && [ ! -f "$REFRESH_MARKER" ]; then
+      if rows=$(python3 "$CACHE_TOOL" extension "$IDX" "$CACHE" "$ext" 50); then
+        render_results "$rows" "" "MB" "1048576"
+      else
+        exit $?
+      fi
+    else
+      validate_index
+      if rows=$(awk -F'\t' -v ext="$ext" '
+        BEGIN { suffix = "." tolower(ext) }
+        NR > 1 {
+          path = tolower($3)
+          if (length(path) >= length(suffix) &&
+              substr(path, length(path) - length(suffix) + 1) == suffix)
+            printf "%s\t%s\t%s\n", $1, $2, $3
+        }
+      ' "$IDX" | sort -t$'\t' -k2,2rn | head -50); then
+        render_results "$rows" "$YOL_FORMAT" "MB" "1048576"
+      else
+        exit $?
+      fi
+    fi
+    ;;
+
+  -i)
+    kelime="$2"
+    if [ -z "$kelime" ]; then print -u2 "Kelimе yaz."; exit 1; fi
+    icerik_results=$(python3 "$ICERIK_TOOL" search "$ICERIK_DB" "$kelime" 40 2>/dev/null) || icerik_results=""
+    if [ -n "$icerik_results" ]; then
+      print -r -- "$icerik_results"
+    else
+      grep -rilF -- "$kelime" "${(@f)$(fallback_dirs)}" \
+        2>/dev/null | python3 -c '
+import sys
+sys.path.insert(0, "'"${0:A:h}"'")
+from icerik import normalize
+for line in sys.stdin:
+    path = line.rstrip("\n")
+    name = path.rsplit("/", 1)[-1]
+    if "cekirdek" not in normalize(name):
+        print(path)
+' | head -40
+    fi
+    ;;
+
+  "")
+    print -u2 "Kullanım:  bul <kelime> | bul --cache-build | bul -b <N> | bul -t <uzanti> | bul -i <kelime>"
+    ;;
+
+  *)
+    kelime="$1"
+    if [ -f "$CACHE" ] && [ ! -f "$REFRESH_MARKER" ]; then
+      if results=$(python3 "$CACHE_TOOL" search "$IDX" "$CACHE" "$kelime" 60); then
+        render_results "$results" ""
+      else
+        exit $?
+      fi
+    else
+      if results=$(python3 "$CACHE_TOOL" search-index "$IDX" "$kelime" 60); then
+        render_results "$results" ""
+      else
+        exit $?
+      fi
+    fi
+    ;;
+esac

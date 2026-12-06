@@ -213,8 +213,7 @@ class GitGuardTests(unittest.TestCase):
         turetilir. Boylece index korumasi degisirse test de onunla degisir.
         """
 
-        def atlar(ad):
-            return ad in icerik.PRIVATE_FILES or "cekirdek" in icerik.normalize(ad)
+        atlar = icerik.is_private_name
 
         # `icerik.py` atlar -> git de atmali. (`CEKIRDEK.md` disindaki bicimler
         # de var: uzanti ve ad onekleri kurala girmeli.)
@@ -245,6 +244,31 @@ class GitGuardTests(unittest.TestCase):
                     1,
                     "%s gereksiz yere yoksayiliyor" % ad,
                 )
+
+    def test_no_tracked_file_is_private(self):
+        """İzlenen hiçbir dosya gizli sayılmamalı.
+
+        `.gitignore` bir ağ, garanti değil: Unicode normalizasyonu ifade
+        edemediği için `ÇEKİRDEK.md` ve `ｃｅｋｉｒｄｅｋ.md` desenden geçer (ölçüldü).
+        Bu test desene güvenmez; `git ls-files`'ın gerçek çıktısını
+        `icerik.is_private_name()` ile karşılaştırır. Gizli bir dosya bir
+        şekilde commit'lenirse burası kırmızı olur — nasıl geldiğinden bağımsız.
+        """
+        raw = subprocess.run(
+            ["git", "-C", str(self.repo), "ls-files", "-z"],
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(raw.returncode, 0, raw.stderr)
+        # `-z` şart: onsuz git non-ASCII adları tırnaklar ve kontrol kaçar.
+        paths = [
+            p.decode("utf-8", "surrogateescape")
+            for p in raw.stdout.split(b"\0")
+            if p
+        ]
+        self.assertTrue(paths, "git ls-files boş döndü")
+        sizinti = [p for p in paths if icerik.is_private_name(p.rsplit("/", 1)[-1])]
+        self.assertEqual(sizinti, [], "gizli dosya izleniyor: %s" % sizinti)
 
 
 if __name__ == "__main__":

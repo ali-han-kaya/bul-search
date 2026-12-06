@@ -88,6 +88,21 @@ SKIP_DIR_SUFFIXES = (
 
 PRIVATE_FILES = ("CEKIRDEK.md",)
 
+
+def is_private_name(name: str) -> bool:
+    """Dosya adı gizli mi? Tek karar noktası burasıdır.
+
+    `normalize()` Türkçe diakritikleri, büyük/küçük harfi ve `_`/`-`
+    ayırıcılarını düzleştirir; bu yüzden `CEKIRDEK.md`, `cekirdek.md`,
+    `ÇEKİRDEK.md` ve `02_CEKIRDEK.md.md` aynı kapıya düşer.
+
+    `.gitignore` bu kuralı birebir ifade edemez (Unicode normalizasyonu yok);
+    oradaki desen yalnız kolaylık ağıdır. Garanti `test_saglik.py`'deki
+    izlenen-dosya kontrolüdür.
+    """
+    return name in PRIVATE_FILES or "cekirdek" in normalize(name)
+
+
 QUESTION_WORDS = frozenset({
     "ne", "nedir", "nerede", "nerde", "hangi", "hangisi",
     "nasil", "neden", "niye", "kac", "kim", "kimin", "kimde",
@@ -326,7 +341,7 @@ def _iter_content(source, root, excluded_roots, skipped):
 
         for name in sorted(file_names):
             path = current_path / name
-            if name in PRIVATE_FILES or "cekirdek" in normalize(name):
+            if is_private_name(name):
                 continue
             try:
                 file_stat = path.stat(follow_symlinks=False)

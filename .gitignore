@@ -21,20 +21,26 @@ venv/
 
 # Private content: never indexed, never committed.
 #
-# `icerik.py` skips a file when its name is in PRIVATE_FILES, or when the name
-# contains "cekirdek" after `normalize()` (case folding, diacritic stripping,
-# `_`/`-` -> space). This pattern mirrors that rule so `git add .` cannot pick
-# up a file the index is supposed to ignore: any name, any extension
-# (`CEKIRDEK.md`, `cekirdek.pdf`, `CEKIRDEK`, `02_CEKIRDEK.md.md`).
+# What counts as private is decided in ONE place: `icerik.is_private_name()`
+# (the name is in PRIVATE_FILES, or "cekirdek" appears in `normalize(name)` —
+# NFKD, diacritics stripped, lowercased, `ı`->`i`, `_`/`-` -> space).
 #
-# The bracket spelling is deliberate: `core.ignorecase` is a per-clone setting
-# that is NOT committed. On macOS (case-insensitive filesystem) it defaults to
-# `true`, so a plain lowercase pattern would also match by accident; on Linux it
-# defaults to `false` and only the exact spelling would match. Spelling out both
-# cases makes the rule identical on every platform. `test_saglik.py` verifies
-# this with `-c core.ignorecase=false`, so it does not pass here merely because
-# this machine happens to be case-insensitive.
-*[Cc][Ee][Kk][Ii][Rr][Dd][Ee][Kk]*
+# This pattern is a convenience net, NOT the guarantee. `.gitignore` has no
+# Unicode normalization, so it can never match every name `normalize()`
+# collapses: measured, `ÇEKİRDEK.md` slips through even with `İ` spelled into
+# the bracket set, and so does full-width `ｃｅｋｉｒｄｅｋ.md`. It covers ASCII plus
+# `Ç`/`ç`, which is the realistic accident surface.
+#
+# The guarantee is
+# `test_saglik.py::GitGuardTests::test_no_tracked_file_is_private`: it checks
+# every path from `git ls-files` against `is_private_name()`, so a private file
+# that ever gets committed fails the suite — however it got committed.
+#
+# The bracket spelling is deliberate: `core.ignorecase` is per-clone and NOT
+# committed (macOS `true`, Linux `false`). `test_saglik.py` runs these checks
+# with `-c core.ignorecase=false`, so they do not pass merely because this
+# machine happens to be case-insensitive.
+*[CcÇç][Ee][Kk][Ii][Rr][Dd][Ee][Kk]*
 
 # NOTE: index the *tools*, not your data. If you ever find yourself about to
 # add an index or a document to this repo, stop — that content belongs to the

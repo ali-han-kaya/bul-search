@@ -1,11 +1,14 @@
 """Test paketi icin ortak on kosullar.
 
 NEDEN VAR:
-    `icerik.py` ve `yenile.py` `Path.stat(follow_symlinks=...)` kullaniyor;
-    bu parametre Python 3.10'da geldi. 3.9 ile kosuldugunda `icerik.build()`
-    ve `yenile.refresh()` `TypeError` atiyor. Testler bu fonksiyonlari
-    dogrudan cagirdigi icin surum kapisi (`main()` icindeki kontrol) devreye
-    girmez ve kullanici 40'dan fazla traceback gorur.
+    Paketin calismasi iki ayri seye bagli:
+      - `icerik.py` / `yenile.py` `Path.stat(follow_symlinks=...)` kullaniyor;
+        bu parametre Python 3.10'da geldi.
+      - 39 test `bul`'u `zsh` ile alt surec olarak cagiriyor; `bul` kabugu
+        3.11'in altinda reddedip cikiyor.
+    Alt sinirlarin en yuksegi 3.11'dir (README de bunu yaziyor). Asagisinda
+    `icerik.build()` `TypeError` atiyor ve testler bu fonksiyonlari dogrudan
+    cagirdigi icin `main()` icindeki surum kapisi devreye girmiyor.
 
     Bu modul tek satirlik net mesaj verir. Boylece "3.9 kurulu" gercegi,
     "kod bozuk" gibi gorunmez.
@@ -30,9 +33,14 @@ from __future__ import annotations
 import sys
 import unittest
 
-# icerik.py:33 (MIN_PYTHON) ile ayni deger. Burada ayrica tutmak bilincli:
-# kapi, test dosyasi icerik'i import etmeden once calisabilsin.
-GEREKLI = (3, 10)
+# Paket iki ayri tekbilesenin alt sinirini birlestirir; esik EN YUKSEK olanidir:
+#   icerik.py:33  MIN_PYTHON = (3, 10)   -> build/update, Path.stat(follow_symlinks=)
+#   bul:45        sys.version_info >= (3, 11) -> kabuk, bul_cache.py ve aramayi cagirir
+# 39 test `bul`'u alt surec olarak cagirir (test_bul_cache.py 38, test_yenile.py 1).
+# Esik 3.10'da kalsaydi o 39 test 3.10 makinesinde kosar ve `bul` surum reddiyle
+# duserdi. Burada ayrica tutmak bilincli: kapi, test dosyasi icerik'i import
+# etmeden once calisabilsin.
+GEREKLI = (3, 11)
 
 _MESAJ = (
     "Bu testler Python {0}.{1} ya da uzeri ister; bu yorumlayici {2}.{3}. "

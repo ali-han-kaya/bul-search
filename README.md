@@ -23,7 +23,7 @@ Written in pure Python 3 + zsh. No third-party packages. Everything lives in
 | `yenile.py` | Refreshes the path index and its cache (full build, atomic swap). |
 | `icerik.py` | Content index: extracts text from PDF/DOCX/HTML/RTF/plain text into SQLite and searches it. |
 | `saglik` | Read-only health report: index sizes, scheduled jobs, disk, logs. |
-| `test_*.py` | 137 tests, standard library `unittest` only. |
+| `test_*.py` | 138 tests, standard library `unittest` only. |
 | `_test_destek.py` | Shared test precondition: below Python 3.11 the suite stops with one version line instead of tracebacks. Named with a leading underscore so `pytest` does not collect it as a test module. |
 
 ### Commands
@@ -150,17 +150,17 @@ for t in test_bul_cache.py test_icerik.py test_yenile.py test_saglik.py \
 done
 ```
 
-137 tests, no network, no third-party packages. Tests that need this machine's
+138 tests, no network, no third-party packages. Tests that need this machine's
 personal setup (launchd jobs, the author's `~/.config/opencode` command files)
 skip themselves when those are absent.
 
-Measured with Python 3.14.6: `Ran=56/62/8/9/3`, every file exits `0`;
-`test_saglik.py` reports `OK (skipped=1)`. `pytest -q` gives
-`137 passed, 1 skipped`. That measurement assumes `python3` on `PATH` is the
-same 3.11+ interpreter, because the tests spawn `python3` rather than reusing
-the interpreter that runs them. (An earlier revision of this file claimed the
-same numbers for 3.11.15; those were measured before the tests added in
-`9cca335`, and have not been re-measured since.)
+Measured with Python 3.14.6: `Ran=56/62/8/9/3`, every file exits `0` and every
+one reports `OK` with no skips. `pytest -q` gives `138 passed`, and
+`python3 -m unittest discover` gives `OK`. That measurement assumes `python3` on
+`PATH` is the same 3.11+ interpreter, because the tests spawn `python3` rather
+than reusing the interpreter that runs them. (An earlier revision of this file
+claimed the same numbers for 3.11.15; those were measured before the tests added
+in `9cca335`, and have not been re-measured since.)
 
 **Below 3.11, the suite refuses to run and says so.** Each test module calls
 `_test_destek.surum_kapisi()` after its imports; below 3.11 that prints one

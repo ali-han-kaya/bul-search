@@ -19,6 +19,14 @@ venv/
 .vscode/
 *.swp
 
+# Private content: never indexed, never committed.
+# `icerik.py` skips it at index time (PRIVATE_FILES); this keeps `git add .`
+# from picking it up. Covers the canonical name only — git patterns are
+# case-sensitive, while `icerik.py` also skips name variants that contain
+# "cekirdek". A variant under a different spelling shows up in `git status`
+# rather than being silently ignored.
+CEKIRDEK.md
+
 # NOTE: index the *tools*, not your data. If you ever find yourself about to
 # add an index or a document to this repo, stop — that content belongs to the
 # user's machine, not to the source tree.

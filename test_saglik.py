@@ -168,7 +168,9 @@ class CommandFileGuardTests(unittest.TestCase):
 
 class GitGuardTests(unittest.TestCase):
     def test_git_keeps_private_file_ignored_and_untracked(self):
-        repo = Path(__file__).resolve().parent.parent
+        # Bu depoda test dosyalari depo kokunde; bir seviye yukari cikmak
+        # yanlis dizine bakardi (ust dizin bir depo degil).
+        repo = Path(__file__).resolve().parent
         if not (repo / ".git").exists():
             self.skipTest("git deposu yok")
         ignored = subprocess.run(

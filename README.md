@@ -23,7 +23,7 @@ Written in pure Python 3 + zsh. No third-party packages. Everything lives in
 | `yenile.py` | Refreshes the path index and its cache (full build, atomic swap). |
 | `icerik.py` | Content index: extracts text from PDF/DOCX/HTML/RTF/plain text into SQLite and searches it. |
 | `saglik` | Read-only health report: index sizes, scheduled jobs, disk, logs. |
-| `test_*.py` | 140 tests, standard library `unittest` only. |
+| `test_*.py` | 141 tests, standard library `unittest` only. |
 | `_test_destek.py` | Shared test precondition: below Python 3.11 the suite stops with one version line instead of tracebacks. Named with a leading underscore so `pytest` does not collect it as a test module. |
 
 ### Commands
@@ -150,12 +150,12 @@ for t in test_bul_cache.py test_icerik.py test_yenile.py test_saglik.py \
 done
 ```
 
-140 tests, no network, no third-party packages. Tests that need this machine's
+141 tests, no network, no third-party packages. Tests that need this machine's
 personal setup (launchd jobs, the author's `~/.config/opencode` command files)
 skip themselves when those are absent.
 
-Measured with Python 3.14.6: `Ran=56/62/8/11/3`, every file exits `0` and every
-one reports `OK` with no skips. `pytest -q` gives `140 passed`, and
+Measured with Python 3.14.6: `Ran=56/63/8/11/3`, every file exits `0` and every
+one reports `OK` with no skips. `pytest -q` gives `141 passed`, and
 `python3 -m unittest discover` gives `OK`. That measurement assumes `python3` on
 `PATH` is the same 3.11+ interpreter, because the tests spawn `python3` rather
 than reusing the interpreter that runs them. (An earlier revision of this file
@@ -182,6 +182,29 @@ The same guard makes `pytest` report `5 skipped` and
 `python3 -m unittest discover` report `OK (skipped=5)`. `python3 -m unittest
 test_icerik` (one module, no discovery) still prints a `SkipTest` traceback —
 unittest catches that only during discovery. Use the loop above or `discover`.
+
+### Continuous integration
+
+`.github/workflows/tests.yml` runs on every push to `main` and every pull
+request. Two jobs, because the suite is meant to behave two ways:
+
+| Job | Python | What it proves |
+|---|---|---|
+| `suite` | 3.11, 3.12, 3.13 | Full suite passes (`OK`, no failures) |
+| `gate` | 3.9 | Every module prints its one version line, exits `0`, no tracebacks |
+
+Both run on `macos-latest`: `saglik` is `zsh` with `#!/bin/zsh`, and it uses
+`stat -f` (BSD) and `launchctl`. A Linux runner would not exercise the real code.
+
+The `suite` job sets `HOME` to a throwaway directory so the run matches a fresh
+machine. On a clean machine exactly **7** tests skip — 5 command-file guards,
+1 launchd/log guard, 1 live-index guard — and the job **fails if the count
+moves**. Without that check, a test could start skipping silently and the suite
+would stay green, which is the failure mode this repository has already hit once.
+
+No `pip install` step: the suite is standard library only. If a test ever needs
+a third-party package, it should fail in CI rather than pass because of an
+accidental runner dependency.
 
 ---
 

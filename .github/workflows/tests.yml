@@ -1,0 +1,115 @@
+name: tests
+
+# `bul` is macOS-specific by design: `saglik` is zsh with a `#!/bin/zsh`
+# shebang, uses `stat -f` (BSD) and `launchctl`. A Linux runner would not
+# exercise the real code paths, so the runner is macOS.
+#
+# Two jobs, because the suite is supposed to behave in two ways:
+#   1. Python 3.11+ -> the full suite runs and must pass.
+#   2. Python 3.9   -> every module prints ONE version line and exits 0,
+#                      with no tracebacks. That is the gate, and it is a
+#                      feature: a silent skip here would be a false green.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suite:
+    name: suite (python ${{ matrix.python }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      # No `pip install`: the suite is standard library only. If a test ever
+      # starts needing a third-party package, it should fail here rather than
+      # pass because of an accidental runner dependency.
+      - name: Version
+        run: python3 --version
+
+      # `unittest discover` is the source of truth: it is what README quotes
+      # (`Ran 140 tests ... OK`). `pytest` is not a dependency of this repo.
+      #
+      # `HOME` is a throwaway directory so the run matches a fresh machine: a
+      # contributor's launchd jobs, command files and content index are absent,
+      # and the tests that need them must skip *openly* rather than fail. The
+      # skip count is asserted below so a growing set of skips cannot hide.
+      - name: Run suite
+        env:
+          HOME: ${{ runner.temp }}/home
+        run: |
+          mkdir -p "$HOME"
+          python3 -m unittest discover -s . -p 'test_*.py' -v 2>&1 | tee "${{ runner.temp }}/suite.log"
+          # Fail if the summary is not `OK` (skips are allowed, failures are not).
+          grep -qE '^OK( \(skipped=[0-9]+\))?$' "${{ runner.temp }}/suite.log"
+
+      - name: Skip budget
+        env:
+          HOME: ${{ runner.temp }}/home
+        run: |
+          # On a clean machine exactly 7 tests depend on local setup:
+          # 5 command-file guards + 1 launchd/log guard + 1 live-index guard.
+          # If this number moves, a test started skipping silently — say so
+          # instead of letting the suite stay green.
+          n=$(grep -c 'skipped ' "${{ runner.temp }}/suite.log" || true)
+          echo "skipped: $n"
+          if [ "$n" -ne 7 ]; then
+            echo "::error::expected 7 skips on a clean machine, got $n"
+            exit 1
+          fi
+
+  gate:
+    name: version gate (python 3.9)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+
+      # Each module must self-report and exit 0. A traceback, or a non-zero
+      # exit, means the gate regressed into `import` errors — which is exactly
+      # what the gate exists to prevent.
+      - name: Every module stops cleanly
+        run: |
+          fail=0
+          for f in test_*.py; do
+            out=$(python3 "$f" 2>&1)
+            rc=$?
+            tb=$(printf '%s' "$out" | grep -c Traceback || true)
+            first=$(printf '%s' "$out" | head -1)
+            printf '%-24s rc=%s traceback=%s  %s\n' "$f" "$rc" "$tb" "$first"
+            if [ "$rc" -ne 0 ] || [ "$tb" -ne 0 ]; then
+              echo "::error::$f did not stop cleanly on 3.9"
+              fail=1
+            fi
+            case "$first" in
+              *"Python 3.11"*) ;;
+              *) echo "::error::$f did not print the version line"; fail=1 ;;
+            esac
+          done
+          exit $fail
+
+      # Discovery must also be clean, not just each module alone.
+      - name: Discovery on 3.9
+        run: |
+          python3 -m unittest discover -s . -p 'test_*.py' -v 2>&1 | tee "${{ runner.temp }}/gate.log"
+          grep -qE '^OK( \(skipped=[0-9]+\))?$' "${{ runner.temp }}/gate.log"

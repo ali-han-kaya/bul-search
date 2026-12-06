@@ -36,6 +36,20 @@ def _live_launchd_services() -> bool:
     return "exocortex" in proc.stdout.lower()
 
 
+def _live_index_exists() -> bool:
+    """Bu makinede içerik indeksi gerçekten kurulu mu?
+
+    `saglik` "çöp dosya" satırını yalnız indeks dosyası varsa yazar; yoksa
+    "YOK" yazar. Yani bu satıra bağlı bir test, indeks kurulmamış her makinede
+    düşer — yeni bir katkıcının makinesi ya da CI dahil. Testin konusu canlı
+    makine olduğu için doğru davranış düşmek değil, açıkça atlamaktır.
+    """
+    cache = os.environ.get("EXOCORTEX_CACHE") or (
+        HOME / "Library" / "Caches" / "Exocortex"
+    )
+    return (cache / "icerik.sqlite3").is_file()
+
+
 class SaglikCommandTests(unittest.TestCase):
     def test_reports_missing_components_gracefully(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -55,6 +69,8 @@ class SaglikCommandTests(unittest.TestCase):
     def test_live_home_reports_all_components(self):
         if not _live_launchd_services():
             self.skipTest("bu makinede com.exocortex.* launchd görevi yok")
+        if not _live_index_exists():
+            self.skipTest("içerik indeksi kurulu değil (canlı durum testi)")
         proc = subprocess.run(
             ["zsh", str(SAGLIK)],
             capture_output=True,

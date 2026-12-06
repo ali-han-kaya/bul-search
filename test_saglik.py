@@ -10,6 +10,10 @@ import _test_destek
 
 _test_destek.surum_kapisi()
 
+# `surum_kapisi()`'ndan SONRA: `icerik` 3.10+ ister, kapidan once import
+# edilirse 3.9'da temiz mesaj yerine traceback cikardi.
+import icerik  # noqa: E402  (bilerek kapidan sonra)
+
 
 SAGLIK = Path(__file__).with_name("saglik")
 HOME = Path.home()
@@ -196,24 +200,46 @@ class GitGuardTests(unittest.TestCase):
         self.assertNotIn("CEKIRDEK.md", tracked.stdout)
 
     def test_private_file_ignored_regardless_of_case_setting(self):
-        """Yoksayma kurali `core.ignorecase` ayarina bagli olmamali.
+        """Yoksayma kurali `core.ignorecase` ayarina bagli olmamali VE
+        `icerik.py`'nin atladigi her adi kapsamali.
 
         `core.ignorecase` klon basina yerel bir ayardir ve depoya commit'lenmez:
-        macOS'ta `true`, Linux'ta `false` olur. Duz `CEKIRDEK.md` deseni macOS'ta
+        macOS'ta `true`, Linux'ta `false` olur. Duz kucuk-harf deseni macOS'ta
         harf varyantlarini da yakalar (ayar sayesinde), Linux'ta yakalamaz.
         Bu yuzden kural burada ayar ZORLA `false` yapilarak olculur; aksi hâlde
         test yalnizca bu makinenin harf duyarsiz olmasi sayesinde gecerdi.
+
+        Beklenen kume sabit yazilmaz; `icerik.py`'nin kendi predikatindan
+        turetilir. Boylece index korumasi degisirse test de onunla degisir.
         """
-        for ad in ("CEKIRDEK.md", "cekirdek.md", "Cekirdek.Md", "CEKIRDEK.MD"):
-            with self.subTest(name=ad):
+
+        def atlar(ad):
+            return ad in icerik.PRIVATE_FILES or "cekirdek" in icerik.normalize(ad)
+
+        # `icerik.py` atlar -> git de atmali. (`CEKIRDEK.md` disindaki bicimler
+        # de var: uzanti ve ad onekleri kurala girmeli.)
+        for ad in (
+            "CEKIRDEK.md",
+            "cekirdek.md",
+            "Cekirdek.Md",
+            "CEKIRDEK.txt",
+            "cekirdek.pdf",
+            "CEKIRDEK",
+            "02_CEKIRDEK.md.md",
+            "cekirdek-notes.txt",
+        ):
+            with self.subTest(name=ad, yon="atilmali"):
+                self.assertTrue(atlar(ad), "%s icerik.py orneginde gecersiz" % ad)
                 self.assertEqual(
                     self._check_ignore("-c", "core.ignorecase=false", name=ad),
                     0,
-                    "%s yoksayilmiyor (core.ignorecase=false)" % ad,
+                    "%s: icerik.py atlar ama git atmiyor" % ad,
                 )
-        # Kural fazla genis olmamali: ilgisiz adlar yoksayilmamali.
-        for ad in ("notlar.md", "02_CEKIRDEK.md.md"):
-            with self.subTest(name=ad):
+
+        # `icerik.py` atmaz -> git de atmamali (kural fazla genis olmasin).
+        for ad in ("notlar.md", "index.md", "cek_irdek.md"):
+            with self.subTest(name=ad, yon="atilmamali"):
+                self.assertFalse(atlar(ad), "%s icerik.py orneginde gecersiz" % ad)
                 self.assertEqual(
                     self._check_ignore("-c", "core.ignorecase=false", name=ad),
                     1,

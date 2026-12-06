@@ -267,7 +267,9 @@ class GitGuardTests(unittest.TestCase):
             if p
         ]
         self.assertTrue(paths, "git ls-files boş döndü")
-        sizinti = [p for p in paths if icerik.is_private_name(p.rsplit("/", 1)[-1])]
+        # Yalnız son ada bakmak yetmez: `cekirdek/notes.md` de gizli bir yoldur
+        # ve git o dizini yoksayar ama `add -f` ile zorlanabilir (ölçüldü).
+        sizinti = [p for p in paths if icerik.is_private_path(p)]
         self.assertEqual(sizinti, [], "gizli dosya izleniyor: %s" % sizinti)
 
 

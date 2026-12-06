@@ -103,6 +103,17 @@ def is_private_name(name: str) -> bool:
     return name in PRIVATE_FILES or "cekirdek" in normalize(name)
 
 
+def is_private_path(relative_path: str) -> bool:
+    """Göreli bir yolun herhangi bir bileşeni gizli mi?
+
+    `is_private_name()` tek ada bakar; bir yol `cekirdek/notes.md` gibi gizli
+    bir dizin içinde olabilir. `git` gizli dizini bütünüyle yoksayar, bu yüzden
+    yol karşılaştırması da bileşen bileşen yapılır — yalnız son ada bakmak
+    `cekirdek/notes.md`'yi kaçırırdı (ölçüldü).
+    """
+    return any(part and is_private_name(part) for part in relative_path.split("/"))
+
+
 QUESTION_WORDS = frozenset({
     "ne", "nedir", "nerede", "nerde", "hangi", "hangisi",
     "nasil", "neden", "niye", "kac", "kim", "kimin", "kimde",
@@ -333,6 +344,11 @@ def _iter_content(source, root, excluded_roots, skipped):
             if name in SKIP_DIRS or name.endswith(SKIP_DIR_SUFFIXES):
                 continue
             if _is_file_quietly(directory / "pyvenv.cfg"):
+                continue
+            # Gizli adlı bir dizin bütünüyle atlanır: `git` de öyle yapar
+            # (`.gitignore` deseni dizin bileşenine uyar). Yalnız dosya adına
+            # bakmak, `cekirdek/` açıldığında içindekileri indekse sokardı.
+            if is_private_name(name):
                 continue
             if any(_is_within(directory, excluded) for excluded in excluded_roots):
                 continue

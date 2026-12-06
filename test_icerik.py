@@ -395,6 +395,22 @@ class ContentIndexTests(unittest.TestCase):
         self.assertEqual(len(paths), 1)
         self.assertIn("ok.md", paths[0])
 
+    def test_cekirdek_directory_is_pruned_entirely(self):
+        """Gizli adlı bir dizin bütünüyle atlanmalı, yalnız dosyaları değil.
+
+        `git` gizli dizini yoksayar; walker yalnız dosya adına baksaydı
+        `cekirdek/notes.md` indekse girerdi (ölçüldü). Dizin budaması bu yüzden
+        ayrıca ölçülür — `is_private_name`'i kaldırmak bu testi düşürmeli.
+        """
+        self._write("normal/notes.md", "aranan kelime normal dizin")
+        self._write("cekirdek/notes.md", "aranan kelime gizli dizin")
+        self._write("CEKIRDEK.md", "aranan kelime gizli dosya")
+        self._build()
+        results = icerik.search(self.db, "aranan kelime", 10)
+        paths = [row[1] for row in results]
+        self.assertEqual(len(paths), 1, paths)
+        self.assertIn("normal/notes.md", paths[0])
+
     def test_snippet_counts_pdf_pages_before_match(self):
         text = "birinci sayfa metni\n\x0c\naranan kelime ikinci sayfada"
         snippet, page = icerik._snippet(text, ["aranan", "kelime"], ".pdf")

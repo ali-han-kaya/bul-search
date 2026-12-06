@@ -20,12 +20,20 @@ venv/
 *.swp
 
 # Private content: never indexed, never committed.
-# `icerik.py` skips it at index time (PRIVATE_FILES); this keeps `git add .`
-# from picking it up. Covers the canonical name only — git patterns are
-# case-sensitive, while `icerik.py` also skips name variants that contain
-# "cekirdek". A variant under a different spelling shows up in `git status`
-# rather than being silently ignored.
-CEKIRDEK.md
+# `icerik.py` skips these at index time (PRIVATE_FILES + a "cekirdek" substring
+# check); this keeps `git add .` from picking the file up.
+#
+# The bracket pattern is deliberate: `core.ignorecase` is a per-clone setting
+# that is NOT committed. On macOS (case-insensitive filesystem) it defaults to
+# `true`, so plain `CEKIRDEK.md` would also match `cekirdek.md` by accident;
+# on Linux it defaults to `false` and only the exact spelling would match.
+# Spelling out both cases makes the ignore rule the same on every platform.
+# `test_saglik.py` verifies this with `-c core.ignorecase=false`, so the check
+# does not pass here just because this machine happens to be case-insensitive.
+#
+# Not covered: names that merely contain the string (`02_CEKIRDEK.md.md`).
+# `icerik.py` skips those, git does not — such a file shows up in `git status`.
+[Cc][Ee][Kk][Ii][Rr][Dd][Ee][Kk].[Mm][Dd]
 
 # NOTE: index the *tools*, not your data. If you ever find yourself about to
 # add an index or a document to this repo, stop — that content belongs to the

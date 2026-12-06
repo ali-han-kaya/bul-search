@@ -167,29 +167,58 @@ class CommandFileGuardTests(unittest.TestCase):
 
 
 class GitGuardTests(unittest.TestCase):
-    def test_git_keeps_private_file_ignored_and_untracked(self):
+    def setUp(self):
         # Bu depoda test dosyalari depo kokunde; bir seviye yukari cikmak
         # yanlis dizine bakardi (ust dizin bir depo degil).
-        repo = Path(__file__).resolve().parent
-        if not (repo / ".git").exists():
+        self.repo = Path(__file__).resolve().parent
+        if not (self.repo / ".git").exists():
             self.skipTest("git deposu yok")
-        ignored = subprocess.run(
-            ["git", "-C", str(repo), "check-ignore", "CEKIRDEK.md"],
+
+    def _check_ignore(self, *extra, name):
+        """`git check-ignore` kosar; rc'yi dondurur."""
+        return subprocess.run(
+            ["git", "-C", str(self.repo), *extra, "check-ignore", name],
             capture_output=True,
             text=True,
             check=False,
-        )
-        self.assertEqual(
-            ignored.returncode, 0, "CEKIRDEK.md git tarafından yoksayılmıyor!"
-        )
+        ).returncode
+
+    def test_git_keeps_private_file_ignored_and_untracked(self):
+        ignored = self._check_ignore(name="CEKIRDEK.md")
+        self.assertEqual(ignored, 0, "CEKIRDEK.md git tarafından yoksayılmıyor!")
         tracked = subprocess.run(
-            ["git", "-C", str(repo), "ls-files"],
+            ["git", "-C", str(self.repo), "ls-files"],
             capture_output=True,
             text=True,
             check=False,
         )
         self.assertEqual(tracked.returncode, 0, tracked.stderr)
         self.assertNotIn("CEKIRDEK.md", tracked.stdout)
+
+    def test_private_file_ignored_regardless_of_case_setting(self):
+        """Yoksayma kurali `core.ignorecase` ayarina bagli olmamali.
+
+        `core.ignorecase` klon basina yerel bir ayardir ve depoya commit'lenmez:
+        macOS'ta `true`, Linux'ta `false` olur. Duz `CEKIRDEK.md` deseni macOS'ta
+        harf varyantlarini da yakalar (ayar sayesinde), Linux'ta yakalamaz.
+        Bu yuzden kural burada ayar ZORLA `false` yapilarak olculur; aksi hâlde
+        test yalnizca bu makinenin harf duyarsiz olmasi sayesinde gecerdi.
+        """
+        for ad in ("CEKIRDEK.md", "cekirdek.md", "Cekirdek.Md", "CEKIRDEK.MD"):
+            with self.subTest(name=ad):
+                self.assertEqual(
+                    self._check_ignore("-c", "core.ignorecase=false", name=ad),
+                    0,
+                    "%s yoksayilmiyor (core.ignorecase=false)" % ad,
+                )
+        # Kural fazla genis olmamali: ilgisiz adlar yoksayilmamali.
+        for ad in ("notlar.md", "02_CEKIRDEK.md.md"):
+            with self.subTest(name=ad):
+                self.assertEqual(
+                    self._check_ignore("-c", "core.ignorecase=false", name=ad),
+                    1,
+                    "%s gereksiz yere yoksayiliyor" % ad,
+                )
 
 
 if __name__ == "__main__":

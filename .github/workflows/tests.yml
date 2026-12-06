@@ -61,8 +61,6 @@ jobs:
           grep -qE '^OK( \(skipped=[0-9]+\))?$' "${{ runner.temp }}/suite.log"
 
       - name: Test count
-        env:
-          HOME: ${{ runner.temp }}/home
         run: |
           # `OK` alone is not enough: if a module stops being collected the
           # suite just gets smaller and stays green. Measured: renaming
@@ -75,8 +73,13 @@ jobs:
           # plain constant — a canary, not a derivation. When you add or remove
           # tests on purpose, bump it in the same commit. If it moves without
           # you bumping it, something was lost and this job says so.
-          beklenen=142
-          ran=$(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' "${{ runner.temp }}/suite.log" | head -1)
+          #
+          # `tail -1`, not `head -1`: a test that itself runs unittest would
+          # print an earlier `Ran N tests` line, and `head -1` would pin the
+          # wrong number — a false red. Measured on a two-`Ran` log: head -> 7,
+          # tail -> 142.
+          beklenen=143
+          ran=$(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' "${{ runner.temp }}/suite.log" | tail -1)
           echo "expected: $beklenen  collected: ${ran:-<yok>}"
           if [ "${ran:-}" != "$beklenen" ]; then
             echo "::error::expected $beklenen tests, collected ${ran:-nothing}"
@@ -84,17 +87,20 @@ jobs:
           fi
 
       - name: Skip budget
-        env:
-          HOME: ${{ runner.temp }}/home
         run: |
           # On a clean machine exactly 7 tests depend on local setup:
           # 5 command-file guards + 1 launchd/log guard + 1 live-index guard.
           # If this number moves, a test started skipping silently — say so
           # instead of letting the suite stay green.
+          #
+          # `${n:-none}`: an empty `n` makes `[ "" -ne 7 ]` exit 2, which `if`
+          # treats as false — a silent green. Measured. The empty file case
+          # yields n=0 and does go red, so this is hardening rather than a live
+          # hole, but it costs nothing to close.
           n=$(grep -c 'skipped ' "${{ runner.temp }}/suite.log" || true)
-          echo "skipped: $n"
-          if [ "$n" -ne 7 ]; then
-            echo "::error::expected 7 skips on a clean machine, got $n"
+          echo "skipped: ${n:-none}"
+          if [ "${n:-none}" != "7" ]; then
+            echo "::error::expected 7 skips on a clean machine, got ${n:-none}"
             exit 1
           fi
 

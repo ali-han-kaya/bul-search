@@ -208,12 +208,18 @@ suite. Two further checks close that:
 - **`test_every_test_module_is_discovered`** (in the suite itself) derives the
   collection rule from the code instead of restating it. A file is collected
   **only if** its name matches `test_*.py` **and** every directory between it
-  and the root is an importable package (`__init__.py` present). Measured:
-  `pkg/test_alt.py` with `pkg/__init__.py` gives `Ran 2`; the same file without
-  `__init__.py` gives `Ran 1`, because discovery does not descend. The base-class
-  check understands aliases (`from unittest import TestCase as TC`) and module
-  aliases (`import unittest as ut`). Measured before that fix: a `yardimci.py`
-  using `TC` was reported `OK` while discovery never saw the class at all.
+  and the root is an importable package (`__init__.py` present). Measured on an
+  otherwise empty tree: `pkg/test_alt.py` with `pkg/__init__.py` gives `Ran 1`;
+  the same file without `__init__.py` gives `Ran 0`, because discovery does not
+  descend.
+  
+  Whether a module *contains* tests is decided by running
+  `unittest.TestLoader().loadTestsFromModule()` on it in a subprocess, not by
+  matching base-class names in the AST. Name matching does not terminate:
+  `from unittest.case import TestCase as TC`, `import unittest.case as uc` and
+  `import unittest.case` all needed their own branch, and all three were
+  measured slipping through. The loader sees all eight import spellings because
+  it asks what the class *is*, not what it is called.
 - **`Test count`** asserts `Ran` equals a pinned constant. That is a canary, not
   a derivation — bump it in the same commit when you add or remove tests on
   purpose. It catches the other half: tests deleted from a module that still

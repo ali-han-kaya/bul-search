@@ -45,7 +45,7 @@ jobs:
         run: python3 --version
 
       # `unittest discover` is the source of truth: it is what README quotes
-      # (`Ran 142 tests ... OK`). `pytest` is not a dependency of this repo.
+      # (`Ran 143 tests ... OK`). `pytest` is not a dependency of this repo.
       #
       # `HOME` is a throwaway directory so the run matches a fresh machine: a
       # contributor's launchd jobs, command files and content index are absent,

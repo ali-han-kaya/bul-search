@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-import ast
+import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -299,13 +300,17 @@ class GitGuardTests(unittest.TestCase):
 
         Kural koddan türetilir, elle yazılmaz: bir dosya keşfedilir **ancak**
         adı `test_*.py` desenine uyuyor **ve** kökten ebeveynine kadarki her
-        dizin import edilebilir bir paketse (`__init__.py` var). İkinci koşul
-        ölçüldü: `pkg/test_alt.py` + `pkg/__init__.py` -> `Ran 2`; aynı dosya
-        `__init__.py` olmadan -> `Ran 1`, yani keşif alt pakete inmiyor.
+        dizin import edilebilir bir paketse (`__init__.py` var). Ölçüldü:
+        boş ağaçta `pkg/test_alt.py` + `pkg/__init__.py` -> `Ran 1`; aynı dosya
+        `__init__.py` olmadan -> `Ran 0`, yani keşif alt pakete inmiyor.
 
-        Taban sınıf tespiti alias'ı da tanır: `from unittest import TestCase as
-        TC` ile tanımlanan sınıf da yakalanır (ölçüldü: önceki hâl `OK` derken
-        keşif o sınıfı hiç görmüyordu).
+        "Test sınıfı taşıyor mu" sorusu **AST ile ad eşleştirilerek** değil,
+        `unittest.TestLoader().loadTestsFromModule()` ile ölçülür. Ad
+        eşleştirme yapısal olarak bitmez: `from unittest.case import TestCase
+        as TC`, `import unittest.case as uc`, `import unittest.case` biçimleri
+        tek tek dal gerektirir ve üçü de ölçüldü — tanınmıyordu. Yükleyici
+        sekiz biçimin sekizini de görür, çünkü sınıfın adına değil davranışına
+        bakar.
         """
         ihlal = _kesif_ihlalleri(Path(__file__).resolve().parent)
         self.assertEqual(
@@ -315,24 +320,40 @@ class GitGuardTests(unittest.TestCase):
         )
 
     def test_kesif_denetimi_alias_ve_alt_paketi_yakalar(self):
-        """Denetimin kendisi, kaçırdığı iki vakayı yakalamalı.
+        """Denetimin kendisi, kaçırdığı vakaları yakalamalı.
 
         Bu test denetimi kendi kendine onaylamaz: geçici bir dizinde **gerçek**
-        bir ihlal kurar ve `_kesif_ihlalleri()`'nin onu bildirdiğini ölçer.
+        ihlaller kurar ve `_kesif_ihlalleri()`'nin onları bildirdiğini ölçer.
         Denetim gevşetilirse (alias tanınmazsa, alt dizinler taranmazsa,
         `__init__.py` koşulu düşerse) burası kırmızı olur.
         """
         with tempfile.TemporaryDirectory() as gecici:
             kok = Path(gecici)
 
-            # A: alias ile tanımlanmış test sınıfı, keşif adı taşımayan dosyada
-            (kok / "yardimci.py").write_text(
-                "from unittest import TestCase as TC\n\n"
-                "class Gizli(TC):\n    def test_x(self):\n        pass\n",
-                encoding="utf-8",
-            )
+            # A..E: aynı sınıf, beş farklı import biçimi. Hiçbiri `test_*`
+            # adı taşımıyor, yani hiçbiri keşfedilmiyor.
+            bicimler = {
+                "yardimci_a.py": "from unittest import TestCase as TC",
+                "yardimci_b.py": "import unittest as ut",
+                "yardimci_c.py": "from unittest.case import TestCase as TC",
+                "yardimci_d.py": "import unittest.case as uc",
+                "yardimci_e.py": "import unittest.case",
+            }
+            taban = {
+                "yardimci_a.py": "TC",
+                "yardimci_b.py": "ut.TestCase",
+                "yardimci_c.py": "TC",
+                "yardimci_d.py": "uc.TestCase",
+                "yardimci_e.py": "unittest.case.TestCase",
+            }
+            for ad, ice in bicimler.items():
+                (kok / ad).write_text(
+                    "%s\n\nclass Gizli(%s):\n    def test_x(self):\n        pass\n"
+                    % (ice, taban[ad]),
+                    encoding="utf-8",
+                )
 
-            # B: keşif adı doğru ama alt paket import edilebilir değil
+            # F: keşif adı doğru ama alt paket import edilebilir değil
             (kok / "pkg").mkdir()
             (kok / "pkg" / "test_alt.py").write_text(
                 "import unittest\n\n"
@@ -340,53 +361,52 @@ class GitGuardTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            # G: test sınıfı taşımayan yardımcı — ihlal SAYILMAMALI
+            (kok / "yardimci_temiz.py").write_text(
+                "def topla(a, b):\n    return a + b\n", encoding="utf-8"
+            )
+
             ihlal = _kesif_ihlalleri(kok)
 
         adlar = " ".join(ihlal)
-        self.assertIn("yardimci.py", adlar, ihlal)
-        self.assertIn("pkg/test_alt.py", adlar, ihlal)
+        for ad in list(bicimler) + ["pkg/test_alt.py"]:
+            self.assertIn(ad, adlar, "yakalanmadi: %s -> %s" % (ad, ihlal))
+        self.assertNotIn("yardimci_temiz.py", adlar, ihlal)
 
 
-def _test_case_adlari(agac):
-    """Bir modülde `unittest.TestCase`'e bağlanan adlar ve modül takma adları.
+# `_kesif_ihlalleri()` alt süreçte koşar: aday modüller import edilirken
+# yan etki (sys.exit, dosya yazımı, ağ) ana sürece sızmasın.
+_TARAMA_BETIGI = r"""
+import importlib.util, json, sys, unittest
 
-    `from unittest import TestCase as TC` gibi alias'lar da toplanır; yoksa
-    denetim o sınıfı görmez (ölçüldü).
-    """
-    adlar = {"TestCase"}
-    modul_adlari = {"unittest"}
-    for dugum in ast.walk(agac):
-        if isinstance(dugum, ast.ImportFrom) and dugum.module == "unittest":
-            for takma in dugum.names:
-                if takma.name == "TestCase":
-                    adlar.add(takma.asname or "TestCase")
-        elif isinstance(dugum, ast.Import):
-            for takma in dugum.names:
-                if takma.name == "unittest" and takma.asname:
-                    modul_adlari.add(takma.asname)
-    return adlar, modul_adlari
-
-
-def _test_case_tabanli(taban, adlar, modul_adlari) -> bool:
-    """AST taban ifadesi `unittest.TestCase`'i gösteriyor mu?"""
-    if isinstance(taban, ast.Attribute):
-        # `unittest.TestCase` ya da `import unittest as ut` -> `ut.TestCase`
-        return (
-            taban.attr == "TestCase"
-            and isinstance(taban.value, ast.Name)
-            and taban.value.id in modul_adlari
-        )
-    if isinstance(taban, ast.Name):
-        return taban.id in adlar
-    return False
+kok, dosyalar = sys.argv[1], json.loads(sys.stdin.read())
+for goreli in dosyalar:
+    dosya = kok + "/" + goreli
+    ad = "kesif_denetimi_" + goreli.replace("/", "_")[:-3]
+    spec = importlib.util.spec_from_file_location(ad, dosya)
+    if spec is None or spec.loader is None:
+        continue
+    modul = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(modul)
+    except BaseException as hata:
+        print("IMPORT_HATASI\t%s\t%s" % (goreli, type(hata).__name__))
+        continue
+    n = unittest.TestLoader().loadTestsFromModule(modul).countTestCases()
+    if n:
+        print("%s\t%d" % (goreli, n))
+"""
 
 
 def _kesif_ihlalleri(kok: Path):
-    """Keşfin göremeyeceği test sınıfı taşıyan dosyaları döndürür.
+    """Keşfin göremeyeceği testleri taşıyan dosyaları döndürür.
 
     Kapsam kök ve tüm alt dizinler. `.git`, sanal ortamlar ve önbellekler
     atlanır; gizli adlı dizinler de atlanır — `icerik.is_private_name()` neyi
     gizli sayıyorsa burada da taranmaz.
+
+    Test varlığı AST ad eşleştirmesiyle değil, `unittest` yükleyicisiyle
+    ölçülür; böylece import biçimi ne olursa olsun yakalanır.
     """
     atla = {
         ".git",
@@ -397,7 +417,7 @@ def _kesif_ihlalleri(kok: Path):
         ".mypy_cache",
         "node_modules",
     }
-    ihlal = []
+    adaylar = []
     for dosya in sorted(kok.rglob("*.py")):
         goreli = dosya.relative_to(kok)
         if any(
@@ -405,32 +425,39 @@ def _kesif_ihlalleri(kok: Path):
             for parca in goreli.parts[:-1]
         ):
             continue
-        try:
-            agac = ast.parse(dosya.read_text(encoding="utf-8"), str(dosya))
-        except (SyntaxError, UnicodeDecodeError):
+        adaylar.append(goreli.as_posix())
+
+    if not adaylar:
+        return []
+
+    sonuc = subprocess.run(
+        [sys.executable, "-c", _TARAMA_BETIGI, str(kok)],
+        input=json.dumps(adaylar),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=300,
+        # `cwd=kok` şart: aday modüller kardeş modülleri import ediyor
+        # (`bul_cache.py` -> `icerik`). Çalışma dizini kök değilse o importlar
+        # `ModuleNotFoundError` verir ve denetim temiz bir depoyu kırmızıya
+        # çevirir. Ölçüldü: cwd başka dizin -> iki sahte ihlal.
+        cwd=str(kok),
+    )
+
+    ihlal = []
+    for satir in sonuc.stdout.splitlines():
+        parcalar = satir.split("\t")
+        if parcalar[0] == "IMPORT_HATASI":
+            ihlal.append("%s (import edilemedi: %s)" % (parcalar[1], parcalar[2]))
             continue
-        adlar, modul_adlari = _test_case_adlari(agac)
-        siniflar = [
-            dugum
-            for dugum in ast.walk(agac)
-            if isinstance(dugum, ast.ClassDef)
-            and any(
-                _test_case_tabanli(taban, adlar, modul_adlari)
-                for taban in dugum.bases
-            )
-        ]
-        if not siniflar:
-            continue
-        # Keşif koşulu: ad desene uyar VE her ara dizin import edilebilir paket.
-        ad_uygun = goreli.name.startswith("test_") and goreli.suffix == ".py"
+        goreli, n = parcalar[0], int(parcalar[1])
+        ad_uygun = Path(goreli).name.startswith("test_")
         paket_uygun = all(
-            (kok.joinpath(*goreli.parts[:i]) / "__init__.py").is_file()
-            for i in range(1, len(goreli.parts))
+            (kok.joinpath(*Path(goreli).parts[:i]) / "__init__.py").is_file()
+            for i in range(1, len(Path(goreli).parts))
         )
         if not (ad_uygun and paket_uygun):
-            ihlal.append(
-                "%s (%d test sınıfı)" % (goreli.as_posix(), len(siniflar))
-            )
+            ihlal.append("%s (%d test)" % (goreli, n))
     return ihlal
 
 

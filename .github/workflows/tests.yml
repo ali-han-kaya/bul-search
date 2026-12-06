@@ -45,7 +45,7 @@ jobs:
         run: python3 --version
 
       # `unittest discover` is the source of truth: it is what README quotes
-      # (`Ran 140 tests ... OK`). `pytest` is not a dependency of this repo.
+      # (`Ran 142 tests ... OK`). `pytest` is not a dependency of this repo.
       #
       # `HOME` is a throwaway directory so the run matches a fresh machine: a
       # contributor's launchd jobs, command files and content index are absent,
@@ -59,6 +59,29 @@ jobs:
           python3 -m unittest discover -s . -p 'test_*.py' -v 2>&1 | tee "${{ runner.temp }}/suite.log"
           # Fail if the summary is not `OK` (skips are allowed, failures are not).
           grep -qE '^OK( \(skipped=[0-9]+\))?$' "${{ runner.temp }}/suite.log"
+
+      - name: Test count
+        env:
+          HOME: ${{ runner.temp }}/home
+        run: |
+          # `OK` alone is not enough: if a module stops being collected the
+          # suite just gets smaller and stays green. Measured: renaming
+          # `test_icerik.py` to `xtest_icerik.py` took Ran 141 -> 78 while the
+          # skip budget stayed at 7 and every check passed.
+          #
+          # The in-suite test `test_every_test_module_is_discovered` catches a
+          # module that is not collected. This number catches the other half:
+          # tests deleted from a module that still runs. It is deliberately a
+          # plain constant — a canary, not a derivation. When you add or remove
+          # tests on purpose, bump it in the same commit. If it moves without
+          # you bumping it, something was lost and this job says so.
+          beklenen=142
+          ran=$(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' "${{ runner.temp }}/suite.log" | head -1)
+          echo "expected: $beklenen  collected: ${ran:-<yok>}"
+          if [ "${ran:-}" != "$beklenen" ]; then
+            echo "::error::expected $beklenen tests, collected ${ran:-nothing}"
+            exit 1
+          fi
 
       - name: Skip budget
         env:
@@ -88,12 +111,17 @@ jobs:
       # Each module must self-report and exit 0. A traceback, or a non-zero
       # exit, means the gate regressed into `import` errors — which is exactly
       # what the gate exists to prevent.
+      #
+      # `out=$(...) || rc=$?` — NOT `out=$(...); rc=$?`. GitHub runs `run:` under
+      # `bash -e`, so a failing command substitution aborts the step before the
+      # `rc=$?` line: measured, only the first module was printed and the loop
+      # stopped, leaving the step red but silent about which module failed.
       - name: Every module stops cleanly
         run: |
           fail=0
           for f in test_*.py; do
-            out=$(python3 "$f" 2>&1)
-            rc=$?
+            rc=0
+            out=$(python3 "$f" 2>&1) || rc=$?
             tb=$(printf '%s' "$out" | grep -c Traceback || true)
             first=$(printf '%s' "$out" | head -1)
             printf '%-24s rc=%s traceback=%s  %s\n' "$f" "$rc" "$tb" "$first"

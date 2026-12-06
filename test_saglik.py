@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import ast
 import os
 import re
 import subprocess
@@ -287,6 +288,54 @@ class GitGuardTests(unittest.TestCase):
         # ve git o dizini yoksayar ama `add -f` ile zorlanabilir (ölçüldü).
         sizinti = [p for p in paths if icerik.is_private_path(p)]
         self.assertEqual(sizinti, [], "gizli dosya izleniyor: %s" % sizinti)
+
+    def test_every_test_module_is_discovered(self):
+        """Test sınıfı taşıyan her dosya keşif desenine uymalı.
+
+        CI `unittest discover -p 'test_*.py'` koşar. Bir modülün adı
+        `xtest_icerik.py` yapılırsa dosya yerinde durur ama keşif onu görmez.
+        Ölçüldü: `test_icerik.py` -> `xtest_icerik.py` iken `Ran 141` -> `Ran 78`
+        düştü, skip bütçesi 7'de kaldı ve paket **yeşil** kaldı.
+
+        Bu test ad kuralını elle yazmaz: kökteki **her** `.py` dosyasını AST ile
+        ayrıştırır, `unittest.TestCase` türeten sınıf arar ve böyle bir sınıf
+        varsa dosya adının `test_*.py` desenine uymasını şart koşar. Kapsam
+        yalnız `*test*.py` değil: `yardimci.py` gibi test kelimesi taşımayan bir
+        ada test sınıfı konursa da keşif onu görmez (ölçüldü), o yüzden tarama
+        geniş tutulur. `_test_destek.py`, `icerik.py` vb. sınıf taşımadığı için
+        kendiliğinden elenir — `_test_destek.py`'nin `test` içerdiği halde
+        keşfedilmemesinin gerekçesi de budur.
+        """
+        kok = Path(__file__).resolve().parent
+        ihlal = []
+        for dosya in sorted(kok.glob("*.py")):
+            agac = ast.parse(dosya.read_text(encoding="utf-8"), str(dosya))
+            siniflar = [
+                dugum
+                for dugum in agac.body
+                if isinstance(dugum, ast.ClassDef)
+                and any(
+                    _test_case_tabanli(taban) for taban in dugum.bases
+                )
+            ]
+            if siniflar and not dosya.match("test_*.py"):
+                ihlal.append(
+                    "%s (%d test sınıfı)" % (dosya.name, len(siniflar))
+                )
+        self.assertEqual(
+            ihlal,
+            [],
+            "keşif desenine uymayan test modülü: %s — CI bunları koşmaz" % ihlal,
+        )
+
+
+def _test_case_tabanli(taban) -> bool:
+    """AST taban ifadesi `unittest.TestCase`'i gösteriyor mu?"""
+    if isinstance(taban, ast.Attribute):
+        return taban.attr == "TestCase"
+    if isinstance(taban, ast.Name):
+        return taban.id == "TestCase"
+    return False
 
 
 if __name__ == "__main__":

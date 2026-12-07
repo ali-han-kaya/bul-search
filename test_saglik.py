@@ -501,6 +501,74 @@ class GitGuardTests(unittest.TestCase):
         self.assertIn("300", adlar, ihlal)
         self.assertIn("fail-closed", adlar, ihlal)
 
+    def test_kesif_bozuk_kayit_sessizce_gecmez(self):
+        """Kayıt şeması bozuksa sonuç "temiz" sayılmamalı.
+
+        Ölçüldü (düzeltmeden önce): sayısal olmayan kayıt `int(deger)` üzerinde
+        `ValueError` fırlatıp testi çökertiyordu; negatif değer ise `-3 test`
+        diye ihlal listesine düşüyordu. İkisi de artık "bozuk kayıt".
+        """
+        with tempfile.TemporaryDirectory() as gecici:
+            kok = Path(gecici)
+            (kok / "yardimci.py").write_text("DEGER = 1\n", encoding="utf-8")
+            adaylar = ["yardimci.py"]
+            paketler = {"yardimci.py": True}
+            for deger in ("ABC", "", "1.5", "-3"):
+                cikti = "%s\tTEST\tyardimci.py\t%s\n" % (_TARAMA_ISARETI, deger)
+                try:
+                    sonuc = _ihlalleri_degerlendir(kok, adaylar, paketler, cikti)
+                except Exception as hata:  # noqa: BLE001 - çökme de bulgudur
+                    self.fail("bozuk kayıt %r çökertti: %s" % (deger, hata))
+                self.assertTrue(
+                    any("bozuk kayıt" in s for s in sonuc),
+                    "bozuk kayıt %r sessizce geçti: %s" % (deger, sonuc),
+                )
+
+            # 0 test taşımıyor: ihlal DEĞİL. Kontrol grubu.
+            temiz = "%s\tTEST\tyardimci.py\t0\n" % _TARAMA_ISARETI
+            self.assertEqual(
+                _ihlalleri_degerlendir(kok, adaylar, paketler, temiz),
+                [],
+                "0 test ihlal sayılmamalı",
+            )
+
+            # Gönderilmemiş dosya için kayıt: şema ihlali. Ölçüldü: bu kural
+            # yokken `paketler` varsayılanı kararı belirliyordu; varsayılan
+            # `True` yapıldığında uydurma kayıt sessizce temiz sayılıyordu.
+            uydurma = "%s\tTEST\ttest_sahte.py\t5\n" % _TARAMA_ISARETI
+            self.assertTrue(
+                any(
+                    "beklenmeyen kayıt" in s
+                    for s in _ihlalleri_degerlendir(kok, adaylar, paketler, uydurma)
+                ),
+                "gönderilmemiş dosyanın kaydı kabul edildi",
+            )
+
+    def test_kesif_paket_kurali_tek_kaynak(self):
+        """Paket kuralı tek yerde hesaplanmalı; iki uygulama ayrışmamalı.
+
+        Çocuk betik artık kendi `paket_mi()`'sini taşımıyor: ebeveyn her aday
+        için hesaplayıp `[yol, paket_mi]` olarak gönderiyor. Ölçüldü: kural iki
+        yerde olsaydı biri değişip diğeri unutulduğunda sessiz tutarsızlık
+        doğardı.
+        """
+        self.assertNotIn(
+            "def paket_mi",
+            _TARAMA_BETIGI,
+            "çocuk betikte ikinci bir paket kuralı var — tek kaynak bozuldu",
+        )
+        with tempfile.TemporaryDirectory() as gecici:
+            kok = Path(gecici)
+            (kok / "pkg").mkdir()
+            (kok / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+            (kok / "pkg" / "test_a.py").write_text("", encoding="utf-8")
+            (kok / "alt").mkdir()
+            (kok / "alt" / "test_b.py").write_text("", encoding="utf-8")
+            (kok / "test_kok.py").write_text("", encoding="utf-8")
+            self.assertTrue(_paket_mi(kok, "pkg/test_a.py"))
+            self.assertFalse(_paket_mi(kok, "alt/test_b.py"))
+            self.assertTrue(_paket_mi(kok, "test_kok.py"))
+
     def test_kesif_baska_dizinden_de_ayni_sonucu_verir(self):
         """Çalışma dizini kök değilse temiz depo kırmızıya dönmemeli.
 
@@ -559,22 +627,17 @@ _TARAMA_ISARETI = "__KESIF__"
 _TARAMA_BETIGI = r"""
 import importlib, importlib.util, json, os, sys, unittest
 
-kok, dosyalar, isaret = sys.argv[1], json.loads(sys.stdin.read()), sys.argv[2]
+kok, isaret = sys.argv[1], sys.argv[2]
+# Her aday `[yol, paket_mi]` olarak gelir. "Paket mi" kuralı TEK yerde,
+# ebeveynde hesaplanır: iki uygulama ayrışırsa biri `from . import` diyeni
+# diğeri demeyeni ihlal sayar ve sessiz tutarsızlık doğar.
+adaylar = json.loads(sys.stdin.read())
 kayit = sys.stdout
 
 
 def bildir(*alanlar):
     kayit.write(isaret + "\t" + "\t".join(str(a) for a in alanlar) + "\n")
     kayit.flush()
-
-
-def paket_mi(goreli):
-    # Kökteki dosya için döngü boş kalır: kök her zaman import edilebilir.
-    parcalar = goreli.split("/")[:-1]
-    for i in range(1, len(parcalar) + 1):
-        if not os.path.isfile(os.path.join(kok, *parcalar[:i], "__init__.py")):
-            return False
-    return True
 
 
 def noktali(goreli):
@@ -587,10 +650,10 @@ def noktali(goreli):
 if kok not in sys.path:
     sys.path.insert(0, kok)
 
-for goreli in dosyalar:
+for goreli, paket in adaylar:
     dosya = os.path.join(kok, goreli)
     try:
-        if paket_mi(goreli):
+        if paket:
             # Gerçek noktalı ad: `from . import kardeş` çalışsın diye.
             modul = importlib.import_module(noktali(goreli))
         else:
@@ -599,8 +662,9 @@ for goreli in dosyalar:
             if spec is None or spec.loader is None:
                 raise ImportError("spec kurulamadi")
             modul = importlib.util.module_from_spec(spec)
-            # `sys.modules` kaydı şart: `@dataclass` modülü oradan okur.
-            # Ölçüldü: kayıt yokken AttributeError -> sahte ihlal.
+            # `sys.modules` kaydı şart. Ölçüldü: kayıt yokken
+            # `from __future__ import annotations` kullanan bir modül
+            # `AttributeError` veriyor (düz `@dataclass` vermiyor).
             sys.modules[ad] = modul
             spec.loader.exec_module(modul)
         n = unittest.TestLoader().loadTestsFromModule(modul).countTestCases()
@@ -608,6 +672,20 @@ for goreli in dosyalar:
     except BaseException as hata:
         bildir("HATA", goreli, type(hata).__name__)
 """
+
+
+def _paket_mi(kok: Path, goreli: str) -> bool:
+    """Dosyanın kökten ebeveynine kadarki her dizini import edilebilir paket mi?
+
+    Kökteki dosya için döngü boş kalır: kök her zaman import edilebilir. Bu
+    kural `unittest discover`'ın ölçülmüş davranışıdır: `pkg/test_alt.py`
+    `pkg/__init__.py` ile `Ran 1`, onsuz `Ran 0` verir.
+    """
+    parcalar = Path(goreli).parts[:-1]
+    for i in range(1, len(parcalar) + 1):
+        if not (kok.joinpath(*parcalar[:i]) / "__init__.py").is_file():
+            return False
+    return True
 
 
 def _kesif_ihlalleri(kok: Path):
@@ -635,6 +713,7 @@ def _kesif_ihlalleri(kok: Path):
         "node_modules",
     }
     adaylar = []
+    paketler = {}
     for dosya in sorted(kok.rglob("*.py")):
         goreli = dosya.relative_to(kok)
         if any(
@@ -642,7 +721,9 @@ def _kesif_ihlalleri(kok: Path):
             for parca in goreli.parts[:-1]
         ):
             continue
-        adaylar.append(goreli.as_posix())
+        yol = goreli.as_posix()
+        adaylar.append(yol)
+        paketler[yol] = _paket_mi(kok, yol)
 
     if not adaylar:
         return []
@@ -650,7 +731,7 @@ def _kesif_ihlalleri(kok: Path):
     try:
         sonuc = subprocess.run(
             [sys.executable, "-c", _TARAMA_BETIGI, str(kok), _TARAMA_ISARETI],
-            input=json.dumps(adaylar),
+            input=json.dumps([[yol, paketler[yol]] for yol in adaylar]),
             capture_output=True,
             text=True,
             check=False,
@@ -659,10 +740,25 @@ def _kesif_ihlalleri(kok: Path):
     except subprocess.TimeoutExpired:
         return ["tarama 300 sn içinde bitmedi — fail-closed"]
 
+    ihlal = []
+    if sonuc.returncode != 0:
+        ihlal.append(
+            "tarama betiği çıktı %d — sonuç eksik, fail-closed" % sonuc.returncode
+        )
+
+    return ihlal + _ihlalleri_degerlendir(kok, adaylar, paketler, sonuc.stdout)
+
+
+def _ihlalleri_degerlendir(kok: Path, adaylar, paketler, stdout: str):
+    """Tarama çıktısını ihlal listesine çevirir.
+
+    Ayrı fonksiyon: alt süreç koşturmadan sınanabilir. Böylece bozuk kayıt
+    (sayısal olmayan değer, negatif sayı) yolları gerçek çıktıyla ölçülür.
+    """
     # Yalnız işaretli satırlar okunur: adayın `print()` çıktısı ayrıştırmayı
     # bozmasın. Ölçüldü: işaretsiz ayrıştırma `IndexError` veriyordu.
     kayitlar = {}
-    for satir in sonuc.stdout.splitlines():
+    for satir in stdout.splitlines():
         if not satir.startswith(_TARAMA_ISARETI + "\t"):
             continue
         alanlar = satir[len(_TARAMA_ISARETI) + 1 :].split("\t")
@@ -672,28 +768,40 @@ def _kesif_ihlalleri(kok: Path):
         kayitlar[goreli] = (tur, deger)
 
     ihlal = []
-    if sonuc.returncode != 0:
-        ihlal.append(
-            "tarama betiği çıktı %d — sonuç eksik, fail-closed" % sonuc.returncode
-        )
-
     eksik = [a for a in adaylar if a not in kayitlar]
     if eksik:
         ihlal.append("taranamadı: %s — fail-closed" % ", ".join(eksik))
+
+    # Gönderilmemiş dosya için kayıt: şema ihlali. Bu kontrol olmadan aşağıdaki
+    # `paketler[goreli]` bir varsayılana muhtaç kalıyordu ve kararı o varsayılan
+    # veriyordu — kırılgan. Ölçüldü: varsayılan `True` yapıldığında uydurma kayıt
+    # sessizce temiz sayılıyordu.
+    fazla = sorted(a for a in kayitlar if a not in adaylar)
+    if fazla:
+        ihlal.append("beklenmeyen kayıt: %s — fail-closed" % ", ".join(fazla))
+        for a in fazla:
+            del kayitlar[a]
 
     for goreli, (tur, deger) in sorted(kayitlar.items()):
         if tur == "HATA":
             ihlal.append("%s (import edilemedi: %s)" % (goreli, deger))
             continue
-        n = int(deger)
+        try:
+            n = int(deger)
+        except ValueError:
+            # Sayısal olmayan kayıt: sessizce atlanmaz, ihlal sayılır. Ölçüldü:
+            # korumasız `int()` burada `ValueError` fırlatıp testi çökertiyordu.
+            ihlal.append("%s (bozuk kayıt: %r)" % (goreli, deger))
+            continue
+        if n < 0:
+            # Negatif değer bozuk kayıttır; sessizce `-3 test` diye geçmemeli.
+            ihlal.append("%s (bozuk kayıt: %d test)" % (goreli, n))
+            continue
         if n == 0:
+            # Test taşımıyor: ne ihlal ne sorun.
             continue
         ad_uygun = Path(goreli).name.startswith("test_")
-        paket_uygun = all(
-            (kok.joinpath(*Path(goreli).parts[:i]) / "__init__.py").is_file()
-            for i in range(1, len(Path(goreli).parts))
-        )
-        if not (ad_uygun and paket_uygun):
+        if not (ad_uygun and paketler[goreli]):
             ihlal.append("%s (%d test)" % (goreli, n))
     return ihlal
 

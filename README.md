@@ -229,9 +229,12 @@ suite. Two further checks close that:
   `os._exit(0)` emptied the result to `[]` and hid a real violation.
 
   What it does **not** do: the child is a process, not a sandbox. A candidate
-  that knows the record format can write its own clean record and then call
-  `os._exit(0)`; measured — `print('__KESIF__\tTEST\tyardimci.py\t0')` followed
-  by `os._exit(0)` returns `[]` while the file really does define a test class.
+  that knows the record format can write its own clean record, flush it, and
+  then call `os._exit(0)`; measured — `print('__KESIF__\tTEST\tyardimci.py\t0',
+  flush=True)` followed by `os._exit(0)` returns `[]` while the file really does
+  define a test class. The `flush=True` is load-bearing: without it stdout is
+  block-buffered into the pipe and `_exit` skips the flush, so the same file is
+  reported as `taranamadı … fail-closed` instead (also measured).
   Closing that is not possible from inside the scanned process: any channel the
   child can write, the candidate can write too. So the guard's threat model is
   a mistake — a module renamed out of pattern, a missing `__init__.py` — not
@@ -241,10 +244,13 @@ suite. Two further checks close that:
   Two details make the loader agree with real discovery. The child puts the
   root on `sys.path` — measured: without it, `import ortak` inside a sibling
   test module fails with `ModuleNotFoundError` and a clean tree turns red.
-  Files inside a package are imported by their dotted name, so
-  `from . import ortak` works; other files are loaded from their path and
-  registered in `sys.modules`, without which `@dataclass` raises
-  `AttributeError` (both measured).
+  Second, how a file is imported depends on whether it sits inside a package:
+  package files are imported by their dotted name, so `from . import ortak`
+  works, and everything else is loaded from its path. Loaded-from-path modules
+  are registered in `sys.modules`, without which a module that uses
+  `from __future__ import annotations` raises `AttributeError` — measured, and
+  the trigger is the future import, not `@dataclass`: a plain `@dataclass`
+  imports cleanly without the registration.
 - **`Test count`** asserts `Ran` equals a pinned constant. That is a canary, not
   a derivation — bump it in the same commit when you add or remove tests on
   purpose. It catches the other half: tests deleted from a module that still

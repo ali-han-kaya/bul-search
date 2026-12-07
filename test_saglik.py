@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import json
 import os
 import re
 import subprocess
@@ -19,13 +18,11 @@ import icerik  # noqa: E402  (bilerek kapidan sonra)
 # Tarama mekanigi ayri modulde: `_kesif_tarama.py`. Alt cizgiyle baslar ki
 # ne `pytest` ne `unittest discover` onu test modulu saysin.
 from _kesif_tarama import (  # noqa: E402  (bilerek kapidan sonra)
-    TARAMA_BETIGI as _TARAMA_BETIGI,
     TARAMA_ISARETI as _TARAMA_ISARETI,
     cocuga_sor as _cocuga_sor,
     ihlalleri_degerlendir as _ihlalleri_degerlendir,
     kesif_ihlalleri as _kesif_ihlalleri,
     paket_mi as _paket_mi,
-    tara as _tara,
 )
 
 
@@ -528,7 +525,7 @@ class GitGuardTests(unittest.TestCase):
             for deger in ("ABC", "", "1.5", "-3"):
                 cikti = "%s\tTEST\tyardimci.py\t%s\n" % (_TARAMA_ISARETI, deger)
                 try:
-                    sonuc = _ihlalleri_degerlendir(kok, adaylar, paketler, cikti)
+                    sonuc = _ihlalleri_degerlendir(adaylar, paketler, cikti)
                 except Exception as hata:  # noqa: BLE001 - çökme de bulgudur
                     self.fail("bozuk kayıt %r çökertti: %s" % (deger, hata))
                 self.assertTrue(
@@ -539,7 +536,7 @@ class GitGuardTests(unittest.TestCase):
             # 0 test taşımıyor: ihlal DEĞİL. Kontrol grubu.
             temiz = "%s\tTEST\tyardimci.py\t0\n" % _TARAMA_ISARETI
             self.assertEqual(
-                _ihlalleri_degerlendir(kok, adaylar, paketler, temiz),
+                _ihlalleri_degerlendir(adaylar, paketler, temiz),
                 [],
                 "0 test ihlal sayılmamalı",
             )
@@ -551,7 +548,7 @@ class GitGuardTests(unittest.TestCase):
             self.assertTrue(
                 any(
                     "beklenmeyen kayıt" in s
-                    for s in _ihlalleri_degerlendir(kok, adaylar, paketler, uydurma)
+                    for s in _ihlalleri_degerlendir(adaylar, paketler, uydurma)
                 ),
                 "gönderilmemiş dosyanın kaydı kabul edildi",
             )
@@ -571,7 +568,7 @@ class GitGuardTests(unittest.TestCase):
                     % (_TARAMA_ISARETI, _TARAMA_ISARETI),
                 ),
             ):
-                sonuc = _ihlalleri_degerlendir(kok, adaylar, paketler, cikti)
+                sonuc = _ihlalleri_degerlendir(adaylar, paketler, cikti)
                 self.assertTrue(
                     any("çift kayıt" in s for s in sonuc),
                     "çift kayıt (%s) sessizce geçti: %s" % (et, sonuc),
@@ -581,7 +578,7 @@ class GitGuardTests(unittest.TestCase):
             # Ölçüldü: tür denetimi yokken `FOO ... 0` temiz sayılıyordu.
             for tur in ("FOO", "", "test", "TEST "):
                 cikti = "%s\t%s\tyardimci.py\t0\n" % (_TARAMA_ISARETI, tur)
-                sonuc = _ihlalleri_degerlendir(kok, adaylar, paketler, cikti)
+                sonuc = _ihlalleri_degerlendir(adaylar, paketler, cikti)
                 self.assertTrue(
                     any("tanınmayan tür" in s for s in sonuc),
                     "tanınmayan tür %r sessizce geçti: %s" % (tur, sonuc),
@@ -589,7 +586,7 @@ class GitGuardTests(unittest.TestCase):
 
             # Alan sayısı bozuk satır da sessizce yutulmamalı.
             eksik_alan = "%s\tyardimci.py\t0\n" % _TARAMA_ISARETI
-            sonuc = _ihlalleri_degerlendir(kok, adaylar, paketler, eksik_alan)
+            sonuc = _ihlalleri_degerlendir(adaylar, paketler, eksik_alan)
             self.assertTrue(
                 any("alan sayısı" in s for s in sonuc),
                 "alan sayısı bozuk satır sessizce geçti: %s" % (sonuc,),
@@ -611,8 +608,15 @@ class GitGuardTests(unittest.TestCase):
 
         Davranış ölçümü: aynı dosya, bayrak `True` iken noktalı import'la,
         `False` iken yoldan yüklemeyle okunur. Göreli import (`from . import
-        kardes`) yalnız gerçek üst paketle çalıştığı için iki yol **farklı**
-        sonuç verir; bayrak yok sayılırsa ikisi aynı olur.
+        kardes`) iki durumda **farklı** sonuç verir, çünkü yoldan yüklenen
+        modülün `__package__`'i boştur ve göreli import `ImportError` verir.
+        Ölçüldü: `alt/goreli.py` noktalı import'ta `TEST`, yol yüklemesinde
+        `HATA: ImportError`.
+
+        Not: `alt/`'ın `__init__.py`'si yok ama noktalı import orada **da**
+        çalışıyor — Python 3'te `alt/` bir namespace package. Önceki yorumum
+        "göreli import yalnız gerçek üst paketle çalışır" diyordu; ölçüm bunu
+        yanlışladı. Farkın kaynağı paket olmak değil, yükleme yolu.
         """
         with tempfile.TemporaryDirectory() as gecici:
             kok = Path(gecici)
@@ -658,7 +662,10 @@ class GitGuardTests(unittest.TestCase):
             "bayrak True iken noktali import calismadi: %s" % (noktali,),
         )
         # Bayrak okunuyorsa yol yuklemesi goreli import'u kiramaz mi? Kirar:
-        # `alt/goreli.py` yol yuklemesinde ust paket bulamaz.
+        # yoldan yuklenen modulun `__package__`'i bos oldugu icin
+        # `from . import kardes` ImportError verir — `pkg/` icin de, `alt/`
+        # icin de. Olculdu: `alt/goreli.py` noktali import'ta `TEST`,
+        # yol yuklemesinde `HATA: ImportError`.
         self.assertEqual(
             yoldan.get("alt/goreli.py", (None,))[0],
             "HATA",

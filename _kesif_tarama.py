@@ -142,22 +142,24 @@ def kesif_ihlalleri(kok: Path):
             "tarama betiği çıktı %d — sonuç eksik, fail-closed" % sonuc.returncode
         )
 
-    return ihlal + ihlalleri_degerlendir(kok, adaylar, paketler, sonuc.stdout)
+    return ihlal + ihlalleri_degerlendir(adaylar, paketler, sonuc.stdout)
 
 
-def ihlalleri_degerlendir(kok: Path, adaylar, paketler, stdout: str):
-    """Tarama çıktısını ihlal listesine çevirir.
+def kayitlari_ayristir(stdout: str):
+    """İşaretli satırları `({yol: (tür, değer)}, [bozuk])` olarak döndürür.
 
-    Ayrı fonksiyon: alt süreç koşturmadan sınanabilir. Böylece bozuk kayıt
-    (sayısal olmayan değer, negatif sayı) yolları gerçek çıktıyla ölçülür.
+    Tek ayrıştırıcı: hem ihlal değerlendirmesi hem davranış testleri buradan
+    geçer. Ölçüldü — ayrıştırma iki yerde yazıldığında biri şema denetimini
+    taşıyor, diğeri taşımıyordu ve iki farklı doğruluk tanımı doğuyordu.
+
+    Yalnız işaretli satırlar okunur: adayın `print()` çıktısı ayrıştırmayı
+    bozmasın. Ölçüldü: işaretsiz ayrıştırma `IndexError` veriyordu.
+
+    Şema katı: biçimi bozuk satır, tanınmayan tür ve aynı dosya için ikinci
+    kayıt sessizce yutulmaz. Ölçüldü: tür denetimi yokken `FOO ... 0` temiz
+    sayılıyordu; çift kayıtta sözlük son yazanı tuttuğu için `5` kaydının
+    ardından gelen `0` gerçek bir ihlali maskeliyordu.
     """
-    # Yalnız işaretli satırlar okunur: adayın `print()` çıktısı ayrıştırmayı
-    # bozmasın. Ölçüldü: işaretsiz ayrıştırma `IndexError` veriyordu.
-    #
-    # Şema katı: biçimi bozuk satır, tanınmayan tür ve aynı dosya için ikinci
-    # kayıt sessizce yutulmaz. Ölçüldü: tür denetimi yokken `FOO ... 0` temiz
-    # sayılıyordu; çift kayıtta sözlük son yazanı tuttuğu için `5` kaydının
-    # ardından gelen `0` gerçek bir ihlali maskeliyordu.
     kayitlar = {}
     bozuk = []
     for satir in stdout.splitlines():
@@ -177,6 +179,16 @@ def ihlalleri_degerlendir(kok: Path, adaylar, paketler, stdout: str):
             bozuk.append("çift kayıt: %s" % goreli)
             continue
         kayitlar[goreli] = (tur, deger)
+    return kayitlar, bozuk
+
+
+def ihlalleri_degerlendir(adaylar, paketler, stdout: str):
+    """Tarama çıktısını ihlal listesine çevirir.
+
+    Ayrı fonksiyon: alt süreç koşturmadan sınanabilir. Böylece bozuk kayıt
+    (sayısal olmayan değer, negatif sayı) yolları gerçek çıktıyla ölçülür.
+    """
+    kayitlar, bozuk = kayitlari_ayristir(stdout)
 
     ihlal = ["bozuk kayıt: %s — fail-closed" % b for b in bozuk]
 
@@ -217,20 +229,25 @@ def ihlalleri_degerlendir(kok: Path, adaylar, paketler, stdout: str):
             ihlal.append("%s (%d test)" % (goreli, n))
     return ihlal
 
+def _kos(kok: Path, adaylar):
+    """Çocuk betiği verilen `[yol, paket]` çiftleriyle koşturur."""
+    return subprocess.run(
+        [sys.executable, "-c", TARAMA_BETIGI, str(kok), TARAMA_ISARETI],
+        input=json.dumps(adaylar),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=300,
+    )
+
+
 def tara(kok: Path, adaylar, paketler):
     """Alt sureci kosturup ham ciktiyi dondurur.
 
     Sinanabilirlik icin ayri: cagiran taraf ciktiyi `ihlalleri_degerlendir()`
     ile yorumlar, boylece ayristirma yollari surec kosturmadan olculur.
     """
-    return subprocess.run(
-        [sys.executable, "-c", TARAMA_BETIGI, str(kok), TARAMA_ISARETI],
-        input=json.dumps([[yol, paketler[yol]] for yol in adaylar]),
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=300,
-    )
+    return _kos(kok, [[yol, paketler[yol]] for yol in adaylar])
 
 
 def cocuga_sor(kok: Path, adaylar):
@@ -240,19 +257,4 @@ def cocuga_sor(kok: Path, adaylar):
     kurali kullanilmaz. Davranis testleri bununla bayragin gercekten okundugunu
     olcer; `kesif_ihlalleri()` ise `tara()` ile kendi kararini gonderir.
     """
-    sonuc = subprocess.run(
-        [sys.executable, "-c", TARAMA_BETIGI, str(kok), TARAMA_ISARETI],
-        input=json.dumps(adaylar),
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=300,
-    )
-    kayitlar = {}
-    for satir in sonuc.stdout.splitlines():
-        if not satir.startswith(TARAMA_ISARETI + "\t"):
-            continue
-        alanlar = satir[len(TARAMA_ISARETI) + 1 :].split("\t")
-        if len(alanlar) == 3:
-            kayitlar[alanlar[1]] = (alanlar[0], alanlar[2])
-    return kayitlar
+    return kayitlari_ayristir(_kos(kok, adaylar).stdout)[0]

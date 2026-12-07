@@ -366,35 +366,219 @@ class GitGuardTests(unittest.TestCase):
                 "def topla(a, b):\n    return a + b\n", encoding="utf-8"
             )
 
+            # H: paket-göreli import. `unittest discover` bunu sorunsuz koşar;
+            # denetim de ihlal SAYMAMALI (ölçüldü: eskiden `ImportError` verip
+            # sahte kırmızı üretiyordu).
+            (kok / "pkg2").mkdir()
+            (kok / "pkg2" / "__init__.py").write_text("", encoding="utf-8")
+            (kok / "pkg2" / "yardim.py").write_text("DEGER = 1\n", encoding="utf-8")
+            (kok / "pkg2" / "test_kardes.py").write_text(
+                "import unittest\n\nfrom . import yardim\n\n\n"
+                "class K(unittest.TestCase):\n"
+                "    def test_k(self):\n        assert yardim.DEGER == 1\n",
+                encoding="utf-8",
+            )
+
+            # I: `@dataclass` + `from __future__ import annotations`. Test sınıfı
+            # yok; ihlal SAYILMAMALI (ölçüldü: eskiden `AttributeError` verip
+            # sahte kırmızı üretiyordu).
+            (kok / "veri.py").write_text(
+                "from __future__ import annotations\n\n"
+                "from dataclasses import dataclass\n\n\n"
+                "@dataclass\nclass K:\n    a: int\n\n\nx = K(1)\n",
+                encoding="utf-8",
+            )
+
+            # J: aynı dataclass ama **paket olmayan** alt dizinde. Bu yol
+            # `spec_from_file_location` ile yüklenir ve `sys.modules` kaydı
+            # olmadan `@dataclass` AttributeError verir (ölçüldü).
+            (kok / "yardim").mkdir()
+            (kok / "yardim" / "veri.py").write_text(
+                "from __future__ import annotations\n\n"
+                "from dataclasses import dataclass\n\n\n"
+                "@dataclass\nclass K:\n    a: int\n\n\nx = K(1)\n",
+                encoding="utf-8",
+            )
+
             ihlal = _kesif_ihlalleri(kok)
 
         adlar = " ".join(ihlal)
         for ad in list(bicimler) + ["pkg/test_alt.py"]:
             self.assertIn(ad, adlar, "yakalanmadi: %s -> %s" % (ad, ihlal))
-        self.assertNotIn("yardimci_temiz.py", adlar, ihlal)
+        for temiz in (
+            "yardimci_temiz.py",
+            "pkg2/test_kardes.py",
+            "veri.py",
+            "yardim/veri.py",
+        ):
+            self.assertNotIn(temiz, adlar, "sahte ihlal: %s -> %s" % (temiz, ihlal))
+
+    def test_kesif_taramasi_sessiz_cokuse_kapali(self):
+        """Alt süreç sessizce ölürse ya da gürültü yaparsa denetim susmamalı.
+
+        Ölçüldü (düzeltmeden önce):
+          `os._exit(0)` içeren aday -> tarama `[]` döndü, gerçek ihlal gizlendi
+          `print()` yapan aday      -> `IndexError: list index out of range`
+        Yani hem fail-open hem çökme vardı.
+        """
+        with tempfile.TemporaryDirectory() as gecici:
+            kok = Path(gecici)
+            (kok / "sessiz.py").write_text(
+                "import os\nimport unittest\n\nos._exit(0)\n\n\n"
+                "class G(unittest.TestCase):\n    def test_x(self):\n        pass\n",
+                encoding="utf-8",
+            )
+            (kok / "gurultulu.py").write_text(
+                "import unittest\n\n"
+                "print('merhaba')\n"
+                "print('Ran 7 tests')\n"
+                "print('a\\tb\\tc')\n"
+                # İşaret filtresi olmadan bu satır kayıt gibi ayrıştırılır:
+                # 12 karakterlik önek kırpılır, geriye 3 alan kalır.
+                "print('0123456789ab\\tx\\ty')\n\n\n"
+                "class G(unittest.TestCase):\n    def test_x(self):\n        pass\n",
+                encoding="utf-8",
+            )
+            (kok / "patlayan.py").write_text(
+                "class Patlama(BaseException):\n    pass\n\n\n"
+                "raise Patlama('bilerek')\n",
+                encoding="utf-8",
+            )
+            ihlal = _kesif_ihlalleri(kok)
+
+            # Ayrı ağaç: tek aday, kaydı bırakır, sonra çıkış kodunu bozar.
+            # Burada kayıt eksik değil — yalnız "çıktı sıfırdan farklı"
+            # kontrolü yakalayabilir.
+            with tempfile.TemporaryDirectory() as gecici2:
+                kok2 = Path(gecici2)
+                (kok2 / "sonradan.py").write_text(
+                    "import atexit\nimport os\n\n"
+                    "atexit.register(lambda: os._exit(9))\n\n\n"
+                    "def yardim(x):\n    return x\n",
+                    encoding="utf-8",
+                )
+                ihlal_cikis = _kesif_ihlalleri(kok2)
+
+        adlar = " ".join(ihlal)
+        self.assertIn("sessiz.py", adlar, ihlal)
+        self.assertIn("fail-closed", adlar, ihlal)
+        self.assertIn("gurultulu.py", adlar, ihlal)
+        self.assertIn("patlayan.py", adlar, ihlal)
+        self.assertIn(
+            "import edilemedi: Patlama",
+            adlar,
+            "BaseException dali kilitli degil: %s" % ihlal,
+        )
+        self.assertIn(
+            "çıktı 9",
+            " ".join(ihlal_cikis),
+            "çıkış kodu kontrolü kilitli değil: %s" % (ihlal_cikis,),
+        )
+
+    def test_kesif_baska_dizinden_de_ayni_sonucu_verir(self):
+        """Çalışma dizini kök değilse temiz depo kırmızıya dönmemeli.
+
+        Ölçüldü: alt süreçte `sys.path.insert(0, kok)` satırı olmadan, depo
+        kökü dışından koşulduğunda kardeş import (`import ortak`) çöküyordu;
+        `bul`'da bu, `bul_cache.py` -> `icerik` için iki sahte ihlal demekti.
+        `unittest discover` ise aynı ağacı sorunsuz koşuyor.
+        """
+        with tempfile.TemporaryDirectory() as gecici:
+            kok = Path(gecici)
+            (kok / "ortak.py").write_text("DEGER = 1\n", encoding="utf-8")
+            (kok / "test_a.py").write_text(
+                "import unittest\n\nimport ortak\n\n\n"
+                "class A(unittest.TestCase):\n"
+                "    def test_a(self):\n        assert ortak.DEGER == 1\n",
+                encoding="utf-8",
+            )
+            kokten = _kesif_ihlalleri(kok)
+
+            with tempfile.TemporaryDirectory() as baska:
+                betik = (
+                    "import pathlib, sys\n"
+                    "sys.path.insert(0, %r)\n"
+                    "import test_saglik\n"
+                    "print(test_saglik._kesif_ihlalleri(pathlib.Path(%r)))\n"
+                    % (str(Path(__file__).resolve().parent), str(kok))
+                )
+                sonuc = subprocess.run(
+                    [sys.executable, "-c", betik],
+                    cwd=baska,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=300,
+                )
+
+        self.assertEqual(kokten, [], kokten)
+        self.assertEqual(sonuc.returncode, 0, sonuc.stderr)
+        self.assertEqual(
+            sonuc.stdout.strip(),
+            "[]",
+            "baska dizinden sahte ihlal: %s%s" % (sonuc.stdout, sonuc.stderr),
+        )
 
 
-# `_kesif_ihlalleri()` alt süreçte koşar: aday modüller import edilirken
-# yan etki (sys.exit, dosya yazımı, ağ) ana sürece sızmasın.
+# `_kesif_ihlalleri()` alt süreçte koşar. Süreç yalıtımı şunu sağlar: aday
+# modülün fırlattığı istisna, `sys.exit`'i ve import sırasındaki bellek durumu
+# ana sürece sızmaz. Şunu SAĞLAMAZ: aday dosya yazabilir, ağa kullanabilir,
+# `os._exit()` ile süreci öldürebilir. Son durum ölçüldü — kayıt eksik kalır,
+# aşağıdaki "kayıt sayısı = aday sayısı" kontrolü onu yakalar.
+_TARAMA_ISARETI = "__KESIF__"
+
+# `%s` yerine sabit metin: ayrıştırıcı ile betik aynı işareti taşımalı.
 _TARAMA_BETIGI = r"""
-import importlib.util, json, sys, unittest
+import importlib, importlib.util, json, os, sys, unittest
 
 kok, dosyalar = sys.argv[1], json.loads(sys.stdin.read())
+kayit = sys.stdout
+
+
+def bildir(*alanlar):
+    kayit.write("__KESIF__\t" + "\t".join(str(a) for a in alanlar) + "\n")
+    kayit.flush()
+
+
+def paket_mi(goreli):
+    # Kökteki dosya için döngü boş kalır: kök her zaman import edilebilir.
+    parcalar = goreli.split("/")[:-1]
+    for i in range(1, len(parcalar) + 1):
+        if not os.path.isfile(os.path.join(kok, *parcalar[:i], "__init__.py")):
+            return False
+    return True
+
+
+def noktali(goreli):
+    parcalar = goreli.split("/")
+    if parcalar[-1] == "__init__.py":
+        return ".".join(parcalar[:-1])
+    return ".".join(parcalar[:-1] + [parcalar[-1][:-3]])
+
+
+if kok not in sys.path:
+    sys.path.insert(0, kok)
+
 for goreli in dosyalar:
-    dosya = kok + "/" + goreli
-    ad = "kesif_denetimi_" + goreli.replace("/", "_")[:-3]
-    spec = importlib.util.spec_from_file_location(ad, dosya)
-    if spec is None or spec.loader is None:
-        continue
-    modul = importlib.util.module_from_spec(spec)
+    dosya = os.path.join(kok, goreli)
     try:
-        spec.loader.exec_module(modul)
+        if paket_mi(goreli):
+            # Gerçek noktalı ad: `from . import kardeş` çalışsın diye.
+            modul = importlib.import_module(noktali(goreli))
+        else:
+            ad = "__kesif__" + goreli.replace("/", "_")[:-3]
+            spec = importlib.util.spec_from_file_location(ad, dosya)
+            if spec is None or spec.loader is None:
+                raise ImportError("spec kurulamadi")
+            modul = importlib.util.module_from_spec(spec)
+            # `sys.modules` kaydı şart: `@dataclass` modülü oradan okur.
+            # Ölçüldü: kayıt yokken AttributeError -> sahte ihlal.
+            sys.modules[ad] = modul
+            spec.loader.exec_module(modul)
+        n = unittest.TestLoader().loadTestsFromModule(modul).countTestCases()
+        bildir("TEST", goreli, n)
     except BaseException as hata:
-        print("IMPORT_HATASI\t%s\t%s" % (goreli, type(hata).__name__))
-        continue
-    n = unittest.TestLoader().loadTestsFromModule(modul).countTestCases()
-    if n:
-        print("%s\t%d" % (goreli, n))
+        bildir("HATA", goreli, type(hata).__name__)
 """
 
 
@@ -407,6 +591,11 @@ def _kesif_ihlalleri(kok: Path):
 
     Test varlığı AST ad eşleştirmesiyle değil, `unittest` yükleyicisiyle
     ölçülür; böylece import biçimi ne olursa olsun yakalanır.
+
+    Tarama **fail-closed**: alt süreç sıfırdan farklı çıkarsa ya da her aday
+    için bir kayıt bırakmazsa sonuç "temiz" sayılmaz. Bu kontrol olmadan
+    `os._exit(0)` içeren bir aday taramayı sessizce boşaltıyor ve gerçek
+    ihlali gizliyordu (ölçüldü).
     """
     atla = {
         ".git",
@@ -430,27 +619,47 @@ def _kesif_ihlalleri(kok: Path):
     if not adaylar:
         return []
 
-    sonuc = subprocess.run(
-        [sys.executable, "-c", _TARAMA_BETIGI, str(kok)],
-        input=json.dumps(adaylar),
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=300,
-        # `cwd=kok` şart: aday modüller kardeş modülleri import ediyor
-        # (`bul_cache.py` -> `icerik`). Çalışma dizini kök değilse o importlar
-        # `ModuleNotFoundError` verir ve denetim temiz bir depoyu kırmızıya
-        # çevirir. Ölçüldü: cwd başka dizin -> iki sahte ihlal.
-        cwd=str(kok),
-    )
+    try:
+        sonuc = subprocess.run(
+            [sys.executable, "-c", _TARAMA_BETIGI, str(kok)],
+            input=json.dumps(adaylar),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=300,
+        )
+    except subprocess.TimeoutExpired:
+        return ["tarama 300 sn içinde bitmedi — fail-closed"]
+
+    # Yalnız işaretli satırlar okunur: adayın `print()` çıktısı ayrıştırmayı
+    # bozmasın. Ölçüldü: işaretsiz ayrıştırma `IndexError` veriyordu.
+    kayitlar = {}
+    for satir in sonuc.stdout.splitlines():
+        if not satir.startswith(_TARAMA_ISARETI + "\t"):
+            continue
+        alanlar = satir[len(_TARAMA_ISARETI) + 1 :].split("\t")
+        if len(alanlar) != 3:
+            continue
+        tur, goreli, deger = alanlar
+        kayitlar[goreli] = (tur, deger)
 
     ihlal = []
-    for satir in sonuc.stdout.splitlines():
-        parcalar = satir.split("\t")
-        if parcalar[0] == "IMPORT_HATASI":
-            ihlal.append("%s (import edilemedi: %s)" % (parcalar[1], parcalar[2]))
+    if sonuc.returncode != 0:
+        ihlal.append(
+            "tarama betiği çıktı %d — sonuç eksik, fail-closed" % sonuc.returncode
+        )
+
+    eksik = [a for a in adaylar if a not in kayitlar]
+    if eksik:
+        ihlal.append("taranamadı: %s — fail-closed" % ", ".join(eksik))
+
+    for goreli, (tur, deger) in sorted(kayitlar.items()):
+        if tur == "HATA":
+            ihlal.append("%s (import edilemedi: %s)" % (goreli, deger))
             continue
-        goreli, n = parcalar[0], int(parcalar[1])
+        n = int(deger)
+        if n == 0:
+            continue
         ad_uygun = Path(goreli).name.startswith("test_")
         paket_uygun = all(
             (kok.joinpath(*Path(goreli).parts[:i]) / "__init__.py").is_file()

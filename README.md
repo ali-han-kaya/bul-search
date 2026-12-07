@@ -23,7 +23,7 @@ Written in pure Python 3 + zsh. No third-party packages. Everything lives in
 | `yenile.py` | Refreshes the path index and its cache (full build, atomic swap). |
 | `icerik.py` | Content index: extracts text from PDF/DOCX/HTML/RTF/plain text into SQLite and searches it. |
 | `saglik` | Read-only health report: index sizes, scheduled jobs, disk, logs. |
-| `test_*.py` | 143 tests, standard library `unittest` only. |
+| `test_*.py` | 145 tests, standard library `unittest` only. |
 | `_test_destek.py` | Shared test precondition: below Python 3.11 the suite stops with one version line instead of tracebacks. Named with a leading underscore so `pytest` does not collect it as a test module. |
 
 ### Commands
@@ -150,12 +150,12 @@ for t in test_bul_cache.py test_icerik.py test_yenile.py test_saglik.py \
 done
 ```
 
-143 tests, no network, no third-party packages. Tests that need this machine's
+145 tests, no network, no third-party packages. Tests that need this machine's
 personal setup (launchd jobs, the author's `~/.config/opencode` command files)
 skip themselves when those are absent.
 
-Measured with Python 3.14.6: `Ran=56/63/8/13/3`, every file exits `0` and every
-one reports `OK` with no skips. `pytest -q` gives `143 passed`, and
+Measured with Python 3.14.6: `Ran=56/63/8/15/3`, every file exits `0` and every
+one reports `OK` with no skips. `pytest -q` gives `145 passed`, and
 `python3 -m unittest discover` gives `OK`. That measurement assumes `python3` on
 `PATH` is the same 3.11+ interpreter, because the tests spawn `python3` rather
 than reusing the interpreter that runs them. (An earlier revision of this file
@@ -220,6 +220,23 @@ suite. Two further checks close that:
   `import unittest.case` all needed their own branch, and all three were
   measured slipping through. The loader sees all eight import spellings because
   it asks what the class *is*, not what it is called.
+
+  The scan is **fail-closed**. The child process reports one record per
+  candidate file, and a candidate only counts as clean if its record arrives:
+  a non-zero exit, a timeout, or a missing record is reported as a violation
+  rather than being read as "nothing found". Measured before that check:
+  a candidate calling `os._exit(0)` emptied the result to `[]` and hid a real
+  violation. Records are marked with a prefix and only marked lines are parsed,
+  so a candidate's `print()` cannot corrupt the result (measured: unmarked
+  parsing raised `IndexError`).
+
+  Two details make the loader agree with real discovery. The child puts the
+  root on `sys.path` — measured: without it, `import ortak` inside a sibling
+  test module fails with `ModuleNotFoundError` and a clean tree turns red.
+  Files inside a package are imported by their dotted name, so
+  `from . import ortak` works; other files are loaded from their path and
+  registered in `sys.modules`, without which `@dataclass` raises
+  `AttributeError` (both measured).
 - **`Test count`** asserts `Ran` equals a pinned constant. That is a canary, not
   a derivation — bump it in the same commit when you add or remove tests on
   purpose. It catches the other half: tests deleted from a module that still

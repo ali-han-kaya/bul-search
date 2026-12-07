@@ -475,6 +475,32 @@ class GitGuardTests(unittest.TestCase):
             "çıkış kodu kontrolü kilitli değil: %s" % (ihlal_cikis,),
         )
 
+    def test_kesif_zaman_asiminda_susmaz(self):
+        """Tarama 300 sn'yi aşarsa sonuç "temiz" sayılmamalı.
+
+        Dal monkeypatch ile sınanır; gerçek 300 sn beklemek testi kullanılamaz
+        kılar. Ölçüldü: dal `[]` yapıldığında 15 test yeşil kalıyordu — yani
+        dal çalışıyordu ama kilidi yoktu.
+        """
+        orijinal = subprocess.run
+
+        def asim(*args, **kwargs):
+            raise subprocess.TimeoutExpired(args[0], kwargs.get("timeout", 300))
+
+        subprocess.run = asim
+        try:
+            with tempfile.TemporaryDirectory() as gecici:
+                kok = Path(gecici)
+                (kok / "yardimci.py").write_text("DEGER = 1\n", encoding="utf-8")
+                ihlal = _kesif_ihlalleri(kok)
+        finally:
+            subprocess.run = orijinal
+
+        adlar = " ".join(ihlal)
+        self.assertTrue(ihlal, "zaman asiminda temiz dondu: %s" % (ihlal,))
+        self.assertIn("300", adlar, ihlal)
+        self.assertIn("fail-closed", adlar, ihlal)
+
     def test_kesif_baska_dizinden_de_ayni_sonucu_verir(self):
         """Çalışma dizini kök değilse temiz depo kırmızıya dönmemeli.
 
@@ -527,16 +553,18 @@ class GitGuardTests(unittest.TestCase):
 # aşağıdaki "kayıt sayısı = aday sayısı" kontrolü onu yakalar.
 _TARAMA_ISARETI = "__KESIF__"
 
-# `%s` yerine sabit metin: ayrıştırıcı ile betik aynı işareti taşımalı.
+# İşaret betiğe `sys.argv[2]` ile geçer: sabit iki yerde tekrarlanmaz. Tekrar
+# ederse biri değişip diğeri unutulabilir ve ayrıştırıcı sessizce her şeyi
+# atlar — sessiz bir fail-open.
 _TARAMA_BETIGI = r"""
 import importlib, importlib.util, json, os, sys, unittest
 
-kok, dosyalar = sys.argv[1], json.loads(sys.stdin.read())
+kok, dosyalar, isaret = sys.argv[1], json.loads(sys.stdin.read()), sys.argv[2]
 kayit = sys.stdout
 
 
 def bildir(*alanlar):
-    kayit.write("__KESIF__\t" + "\t".join(str(a) for a in alanlar) + "\n")
+    kayit.write(isaret + "\t" + "\t".join(str(a) for a in alanlar) + "\n")
     kayit.flush()
 
 
@@ -621,7 +649,7 @@ def _kesif_ihlalleri(kok: Path):
 
     try:
         sonuc = subprocess.run(
-            [sys.executable, "-c", _TARAMA_BETIGI, str(kok)],
+            [sys.executable, "-c", _TARAMA_BETIGI, str(kok), _TARAMA_ISARETI],
             input=json.dumps(adaylar),
             capture_output=True,
             text=True,

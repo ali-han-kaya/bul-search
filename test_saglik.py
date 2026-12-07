@@ -617,6 +617,12 @@ class GitGuardTests(unittest.TestCase):
         çalışıyor — Python 3'te `alt/` bir namespace package. Önceki yorumum
         "göreli import yalnız gerçek üst paketle çalışır" diyordu; ölçüm bunu
         yanlışladı. Farkın kaynağı paket olmak değil, yükleme yolu.
+
+        Son bölüm aynı kuralı `kesif_ihlalleri()` üzerinden, yani gerçek
+        keşif yoluyla ölçer: `tara()` bayrağı dosya başına `paket_mi()`'den
+        almak zorunda. Ölçüldü — o satır `True`'ya sabitlenince bütün suite
+        yeşil kalıyordu ve paket olmayan dizindeki import hatası sessizce
+        yutuluyordu.
         """
         with tempfile.TemporaryDirectory() as gecici:
             kok = Path(gecici)
@@ -676,6 +682,36 @@ class GitGuardTests(unittest.TestCase):
             yoldan.get("alt/goreli.py", (None,))[0],
             "bayrak sonucu degistirmiyor — cocuk gonderilen `paket` alanini "
             "yok sayiyor olabilir",
+        )
+
+        # Yukarısı `cocuga_sor()`'u sınıyor: bayrağı çağıran veriyor. Ama asıl
+        # yol `tara()`; orada bayrak dosya başına `paket_mi()`'den gelmeli.
+        # Ölçüldü: `tara()` içinde bayrağı `True` sabitleyen bir mutant bütün
+        # suite'i yeşil bırakıyordu — fail-closed iddiası taşıyan bir bileşende
+        # sessizleşen yol. Aynı taksonomiyi bir kez de `kesif_ihlalleri()`
+        # üzerinden ölçüyoruz: `pkg/` gerçek paket (sessiz), `goreli/` paket
+        # değil (ihlal). İki dizin gerekli, çünkü tek dizinle sabit `True` ile
+        # sabit `False` ayırt edilemez.
+        with tempfile.TemporaryDirectory() as gecici:
+            kok = Path(gecici)
+            for ad in ("pkg", "goreli"):
+                (kok / ad).mkdir()
+                (kok / ad / "kardes.py").write_text("DEGER = 1\n", encoding="utf-8")
+                (kok / ad / "goreli.py").write_text(
+                    "from . import kardes\n\nDEGER = kardes.DEGER\n", encoding="utf-8"
+                )
+            (kok / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+
+            ihlal = _kesif_ihlalleri(kok)
+
+        self.assertFalse(
+            any("pkg/goreli.py" in s for s in ihlal),
+            "gerçek paketteki göreli import ihlal sayıldı: %s" % (ihlal,),
+        )
+        self.assertTrue(
+            any("goreli/goreli.py" in s for s in ihlal),
+            "paket olmayan dizinde import edilemeyen dosya ihlal sayılmadı: %s"
+            % (ihlal,),
         )
 
     def test_kesif_baska_dizinden_de_ayni_sonucu_verir(self):

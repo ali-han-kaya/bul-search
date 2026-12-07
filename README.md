@@ -23,7 +23,7 @@ Written in pure Python 3 + zsh. No third-party packages. Everything lives in
 | `yenile.py` | Refreshes the path index and its cache (full build, atomic swap). |
 | `icerik.py` | Content index: extracts text from PDF/DOCX/HTML/RTF/plain text into SQLite and searches it. |
 | `saglik` | Read-only health report: index sizes, scheduled jobs, disk, logs. |
-| `test_*.py` | 148 tests, standard library `unittest` only. |
+| `test_*.py` | 149 tests, standard library `unittest` only. |
 | `_test_destek.py` | Shared test precondition: below Python 3.11 the suite stops with one version line instead of tracebacks. Named with a leading underscore so `pytest` does not collect it as a test module. |
 
 ### Commands
@@ -150,12 +150,12 @@ for t in test_bul_cache.py test_icerik.py test_yenile.py test_saglik.py \
 done
 ```
 
-148 tests, no network, no third-party packages. Tests that need this machine's
+149 tests, no network, no third-party packages. Tests that need this machine's
 personal setup (launchd jobs, the author's `~/.config/opencode` command files)
 skip themselves when those are absent.
 
-Measured with Python 3.14.6: `Ran=56/63/8/18/3`, every file exits `0` and every
-one reports `OK` with no skips. `pytest -q` gives `148 passed`, and
+Measured with Python 3.14.6: `Ran=56/63/8/19/3`, every file exits `0` and every
+one reports `OK` with no skips. `pytest -q` gives `149 passed`, and
 `python3 -m unittest discover` gives `OK`. That measurement assumes `python3` on
 `PATH` is the same 3.11+ interpreter, because the tests spawn `python3` rather
 than reusing the interpreter that runs them. (An earlier revision of this file
@@ -227,11 +227,14 @@ suite. Two further checks close that:
   a timeout, or a missing record is reported as a violation rather than being
   read as "nothing found". Measured before that check: a candidate calling
   `os._exit(0)` emptied the result to `[]` and hid a real violation. The record
-  schema is checked too, by the same rule: a record whose count is not a
-  non-negative integer, and a record for a file the parent never sent, are both
-  violations rather than "clean" or a crash. Measured before that check: a
-  non-numeric count raised `ValueError` out of the scan, and a negative count
-  was parsed as `-3 test` and read as a violation by luck rather than by rule.
+  schema is checked too, by the same rule. Every record must name a file the
+  parent actually sent, carry one of the two known kinds, supply exactly three
+  fields, and be the *only* record for that file; a count must be a non-negative
+  integer. Anything else is a violation rather than "clean" or a crash. Measured
+  before those checks: a non-numeric count raised `ValueError` out of the scan;
+  a negative count was parsed as `-3 test`; `FOO` in the kind field was treated
+  as `TEST`; and a second record for the same file silently overwrote the first,
+  so `5` followed by `0` reported the file as clean — a real violation, masked.
 
   What it does **not** do: the child is a process, not a sandbox. A candidate
   that knows the record format can write its own clean record, flush it, and
@@ -257,7 +260,11 @@ suite. Two further checks close that:
   the trigger is the future import, not `@dataclass`: a plain `@dataclass`
   imports cleanly without the registration. The package test itself is computed
   once, in `_paket_mi()`, and handed to the child; it is not reimplemented
-  there, because two copies of the rule could drift apart silently.
+  there, because two copies of the rule could drift apart silently. A test
+  asserts that by *behaviour*, not by name: one file that uses a relative
+  import is scanned twice, once with the flag set and once without, and the two
+  outcomes must differ. A child that quietly computed the rule itself, or
+  ignored the flag, makes both runs agree and fails the test.
 - **`Test count`** asserts `Ran` equals a pinned constant. That is a canary, not
   a derivation — bump it in the same commit when you add or remove tests on
   purpose. It catches the other half: tests deleted from a module that still

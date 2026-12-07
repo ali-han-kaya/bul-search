@@ -544,11 +544,50 @@ class GitGuardTests(unittest.TestCase):
                 "gönderilmemiş dosyanın kaydı kabul edildi",
             )
 
+            # Çift kayıt: ihlali maskeleyememeli. Ölçüldü (düzeltmeden önce):
+            # sözlük son yazanı tuttuğu için `5` kaydının ardından gelen `0`
+            # sonucu temizletiyordu.
+            for et, cikti in (
+                (
+                    "5 sonra 0",
+                    "%s\tTEST\tyardimci.py\t5\n%s\tTEST\tyardimci.py\t0\n"
+                    % (_TARAMA_ISARETI, _TARAMA_ISARETI),
+                ),
+                (
+                    "0 sonra 5",
+                    "%s\tTEST\tyardimci.py\t0\n%s\tTEST\tyardimci.py\t5\n"
+                    % (_TARAMA_ISARETI, _TARAMA_ISARETI),
+                ),
+            ):
+                sonuc = _ihlalleri_degerlendir(kok, adaylar, paketler, cikti)
+                self.assertTrue(
+                    any("çift kayıt" in s for s in sonuc),
+                    "çift kayıt (%s) sessizce geçti: %s" % (et, sonuc),
+                )
+
+            # Tanınmayan tür: `TEST` ya da `HATA` dışındaki her şey ihlal.
+            # Ölçüldü: tür denetimi yokken `FOO ... 0` temiz sayılıyordu.
+            for tur in ("FOO", "", "test", "TEST "):
+                cikti = "%s\t%s\tyardimci.py\t0\n" % (_TARAMA_ISARETI, tur)
+                sonuc = _ihlalleri_degerlendir(kok, adaylar, paketler, cikti)
+                self.assertTrue(
+                    any("tanınmayan tür" in s for s in sonuc),
+                    "tanınmayan tür %r sessizce geçti: %s" % (tur, sonuc),
+                )
+
+            # Alan sayısı bozuk satır da sessizce yutulmamalı.
+            eksik_alan = "%s\tyardimci.py\t0\n" % _TARAMA_ISARETI
+            sonuc = _ihlalleri_degerlendir(kok, adaylar, paketler, eksik_alan)
+            self.assertTrue(
+                any("alan sayısı" in s for s in sonuc),
+                "alan sayısı bozuk satır sessizce geçti: %s" % (sonuc,),
+            )
+
     def test_kesif_paket_kurali_tek_kaynak(self):
         """Paket kuralı tek yerde hesaplanmalı; iki uygulama ayrışmamalı.
 
         Çocuk betik artık kendi `paket_mi()`'sini taşımıyor: ebeveyn her aday
-        için hesaplayıp `[yol, paket_mi]` olarak gönderiyor. Ölçüldü: kural iki
+        için hesaplayıp `[yol, paket]` olarak gönderiyor. Ölçüldü: kural iki
         yerde olsaydı biri değişip diğeri unutulduğunda sessiz tutarsızlık
         doğardı.
         """
@@ -568,6 +607,88 @@ class GitGuardTests(unittest.TestCase):
             self.assertTrue(_paket_mi(kok, "pkg/test_a.py"))
             self.assertFalse(_paket_mi(kok, "alt/test_b.py"))
             self.assertTrue(_paket_mi(kok, "test_kok.py"))
+
+    def test_kesif_paket_bayragi_cocukta_kullanilir(self):
+        """Gönderilen `paket` bayrağı çocukta gerçekten yükleme yolunu seçmeli.
+
+        Yukarıdaki `assertNotIn` kilidi **isim** tabanlıydı: ölçüldü — çocuğa
+        `def kural(...)` diye farklı adlı bir kopya eklenince ya da çocuk
+        gönderilen bayrağı hiç okumayıp `paket = True` yazınca test yeşil
+        kalıyordu. Kilit, korumak istediği davranışı ölçmüyordu.
+
+        Bu test davranışı ölçer: aynı dosya, bayrak `True` iken noktalı
+        import'la, `False` iken yoldan yüklemeyle okunur. Göreli import
+        (`from . import kardes`) yalnız gerçek üst paketle çalıştığı için iki
+        yol **farklı** sonuç verir; bayrak yok sayılırsa ikisi aynı olur.
+        """
+        with tempfile.TemporaryDirectory() as gecici:
+            kok = Path(gecici)
+            for ad, init in (("pkg", True), ("alt", False)):
+                (kok / ad).mkdir()
+                if init:
+                    (kok / ad / "__init__.py").write_text("", encoding="utf-8")
+                (kok / ad / "kardes.py").write_text("DEGER = 1\n", encoding="utf-8")
+                (kok / ad / "goreli.py").write_text(
+                    "from . import kardes\n\nDEGER = kardes.DEGER\n", encoding="utf-8"
+                )
+
+            def calistir(adaylar):
+                sonuc = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        _TARAMA_BETIGI,
+                        str(kok),
+                        _TARAMA_ISARETI,
+                    ],
+                    input=json.dumps(adaylar),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=300,
+                )
+                return sonuc.stdout
+
+            def turler(cikti):
+                out = {}
+                for satir in cikti.splitlines():
+                    if not satir.startswith(_TARAMA_ISARETI + "\t"):
+                        continue
+                    alanlar = satir[len(_TARAMA_ISARETI) + 1 :].split("\t")
+                    if len(alanlar) == 3:
+                        out[alanlar[1]] = alanlar[0]
+                return out
+
+            noktali = turler(
+                calistir([["pkg/goreli.py", True], ["alt/goreli.py", True]])
+            )
+            yoldan = turler(
+                calistir([["pkg/goreli.py", False], ["alt/goreli.py", False]])
+            )
+
+        self.assertEqual(
+            noktali.get("pkg/goreli.py"),
+            "TEST",
+            "bayrak True iken noktali import calismadi: %s" % noktali,
+        )
+        self.assertEqual(
+            noktali.get("alt/goreli.py"),
+            "TEST",
+            "bayrak True iken noktali import calismadi: %s" % noktali,
+        )
+        # Bayrak okunuyorsa yol yuklemesi goreli import'u kiramaz mi? Kirar:
+        # `alt/goreli.py` yol yuklemesinde ust paket bulamaz.
+        self.assertEqual(
+            yoldan.get("alt/goreli.py"),
+            "HATA",
+            "bayrak False iken yol yuklemesi beklenen hatayi vermedi: %s" % yoldan,
+        )
+        self.assertNotEqual(
+            noktali.get("alt/goreli.py"),
+            yoldan.get("alt/goreli.py"),
+            "bayrak sonucu degistirmiyor — cocuk gonderilen `paket` alanini "
+            "yok sayiyor olabilir",
+        )
 
     def test_kesif_baska_dizinden_de_ayni_sonucu_verir(self):
         """Çalışma dizini kök değilse temiz depo kırmızıya dönmemeli.
@@ -757,17 +878,33 @@ def _ihlalleri_degerlendir(kok: Path, adaylar, paketler, stdout: str):
     """
     # Yalnız işaretli satırlar okunur: adayın `print()` çıktısı ayrıştırmayı
     # bozmasın. Ölçüldü: işaretsiz ayrıştırma `IndexError` veriyordu.
+    #
+    # Şema katı: biçimi bozuk satır, tanınmayan tür ve aynı dosya için ikinci
+    # kayıt sessizce yutulmaz. Ölçüldü: tür denetimi yokken `FOO ... 0` temiz
+    # sayılıyordu; çift kayıtta sözlük son yazanı tuttuğu için `5` kaydının
+    # ardından gelen `0` gerçek bir ihlali maskeliyordu.
     kayitlar = {}
+    bozuk = []
     for satir in stdout.splitlines():
         if not satir.startswith(_TARAMA_ISARETI + "\t"):
             continue
         alanlar = satir[len(_TARAMA_ISARETI) + 1 :].split("\t")
         if len(alanlar) != 3:
+            bozuk.append("alan sayısı %d: %r" % (len(alanlar), satir))
             continue
         tur, goreli, deger = alanlar
+        if tur not in ("TEST", "HATA"):
+            bozuk.append("tanınmayan tür %r: %s" % (tur, goreli))
+            continue
+        if goreli in kayitlar:
+            # İlk kayıt tutulur ama sonuç temiz sayılmaz: hangisinin doğru
+            # olduğunu bilemeyiz, o yüzden dosya adıyla bildirilir.
+            bozuk.append("çift kayıt: %s" % goreli)
+            continue
         kayitlar[goreli] = (tur, deger)
 
-    ihlal = []
+    ihlal = ["bozuk kayıt: %s — fail-closed" % b for b in bozuk]
+
     eksik = [a for a in adaylar if a not in kayitlar]
     if eksik:
         ihlal.append("taranamadı: %s — fail-closed" % ", ".join(eksik))

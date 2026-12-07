@@ -45,7 +45,7 @@ jobs:
         run: python3 --version
 
       # `unittest discover` is the source of truth: it is what README quotes
-      # (`Ran 149 tests ... OK`). `pytest` is not a dependency of this repo.
+      # (`Ran 148 tests ... OK`). `pytest` is not a dependency of this repo.
       #
       # `HOME` is a throwaway directory so the run matches a fresh machine: a
       # contributor's launchd jobs, command files and content index are absent,
@@ -77,8 +77,8 @@ jobs:
           # `tail -1`, not `head -1`: a test that itself runs unittest would
           # print an earlier `Ran N tests` line, and `head -1` would pin the
           # wrong number — a false red. Measured on a two-`Ran` log: head -> 7,
-          # tail -> 149.
-          beklenen=149
+          # tail -> 148.
+          beklenen=148
           ran=$(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' "${{ runner.temp }}/suite.log" | tail -1)
           echo "expected: $beklenen  collected: ${ran:-<yok>}"
           if [ "${ran:-}" != "$beklenen" ]; then
